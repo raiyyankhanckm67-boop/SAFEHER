@@ -18,7 +18,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { deleteObject, getBytes, ref, uploadBytes } from 'firebase/storage';
-import { db, isFirebaseConfigured, storage } from './firebase';
+import { db, isStorageEnabled, storage } from './firebase';
 import { decryptBlob, encryptBlob } from './cryptoService';
 
 const RETENTION_DAYS = 7;
@@ -79,8 +79,8 @@ export async function saveEvidenceItem({ uid, eventId, blob, kind = 'photo', mim
   const expiresMs = nowMs + RETENTION_DAYS * 24 * 60 * 60 * 1000;
   const storagePath = `evidence/${uid}/${safeEventId}/${fileId}.enc`;
 
-  if (!isFirebaseConfigured || !storage) {
-    // Store encrypted binary inside IndexedDB
+  if (!isStorageEnabled || !storage) {
+    // Store encrypted binary inside IndexedDB (free Spark plan & Demo Mode)
     const idb = await openDemoEvidenceDb();
     await new Promise((resolve, reject) => {
       const tx = idb.transaction(DEMO_STORE, 'readwrite');
@@ -144,7 +144,7 @@ export async function saveEvidenceItem({ uid, eventId, blob, kind = 'photo', mim
 
 export async function listEvidenceForUser(uid) {
   if (!uid) return [];
-  if (!isFirebaseConfigured) {
+  if (!isStorageEnabled) {
     return readDemoMeta()
       .filter((item) => item.userId === uid && !item.deleted && item.expiresAt > Date.now())
       .sort((a, b) => b.createdAt - a.createdAt);
@@ -180,7 +180,7 @@ export async function decryptEvidenceToUrl(item) {
   if (!item?.ivBase64) throw new Error('Encryption IV unavailable on this device.');
 
   let encryptedBlob;
-  if (!isFirebaseConfigured || item.simulated) {
+  if (!isStorageEnabled || item.simulated) {
     const idb = await openDemoEvidenceDb();
     const rec = await new Promise((resolve, reject) => {
       const tx = idb.transaction(DEMO_STORE, 'readonly');
@@ -202,7 +202,7 @@ export async function decryptEvidenceToUrl(item) {
 
 export async function deleteEvidenceItem(item) {
   if (!item) return;
-  if (!isFirebaseConfigured || item.simulated) {
+  if (!isStorageEnabled || item.simulated) {
     try {
       const idb = await openDemoEvidenceDb();
       await new Promise((resolve, reject) => {

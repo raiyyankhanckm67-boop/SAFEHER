@@ -112,11 +112,12 @@ export function buildSimulatedContactDispatch({ event, contact, step }) {
     status: 'simulated',
     simulated: true,
     message:
-      channel === 'push'
+      (channel === 'push'
         ? `SIMULATION: Push notification queued (FCM unconfigured). Ack: ${ackUrl}`
         : channel === 'whatsapp'
           ? `SIMULATION: WhatsApp message queued (API key missing). Ack: ${ackUrl}`
-          : `SIMULATION: SMS fallback queued (API key missing). Ack: ${ackUrl}`,
+          : `SIMULATION: SMS fallback queued (API key missing). Ack: ${ackUrl}`
+      ).slice(0, 280),
     timestamp: now,
   }));
 }

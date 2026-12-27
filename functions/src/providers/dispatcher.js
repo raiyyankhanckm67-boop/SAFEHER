@@ -87,7 +87,7 @@ async function dispatchToContact({
       contactPhone: String(contact.phone || '').slice(0, 25),
       status: res.status,
       simulated: Boolean(res.simulated),
-      message: String(res.messagePreview || '').slice(0, 500),
+      message: String(res.messagePreview || '').slice(0, 280),
       ...(res.error ? { error: String(res.error).slice(0, 200) } : {}),
       timestamp: Date.now(),
     });

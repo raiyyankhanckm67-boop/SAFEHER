@@ -47,6 +47,10 @@ export const isFunctionsConfigured =
   (String(import.meta.env.VITE_USE_CLOUD_FUNCTIONS || '').toLowerCase() === 'true' ||
     (typeof functionsBaseUrl === 'string' && functionsBaseUrl.startsWith('http')));
 
+export const isStorageEnabled =
+  isFirebaseConfigured &&
+  String(import.meta.env.VITE_STORAGE_ENABLED || '').toLowerCase() === 'true';
+
 let app = null;
 let auth = null;
 let db = null;
@@ -58,7 +62,9 @@ if (isFirebaseConfigured) {
   auth = getAuth(app);
   db = getFirestore(app);
   functions = getFunctions(app, functionsRegion);
-  storage = getStorage(app);
+  if (isStorageEnabled) {
+    storage = getStorage(app);
+  }
 }
 
 export { app, auth, db, functions, storage, firebaseConfig };

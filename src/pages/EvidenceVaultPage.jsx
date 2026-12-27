@@ -9,7 +9,7 @@ import {
   listEvidenceForUser,
   saveEvidenceItem,
 } from '../services/evidenceService';
-import { isFirebaseConfigured } from '../services/firebase';
+import { isStorageEnabled } from '../services/firebase';
 
 export default function EvidenceVaultPage({ uid, activeEvent }) {
   const { t } = useLanguage();
@@ -157,7 +157,7 @@ export default function EvidenceVaultPage({ uid, activeEvent }) {
         <span className="tag tag--safe">AES-GCM</span>
       </div>
 
-      {!isFirebaseConfigured && (
+      {!isStorageEnabled && (
         <div className="banner banner--amber" role="note">
           <ShieldAlert size={17} />
           <span>{t('evidence.demoNotice')}</span>
