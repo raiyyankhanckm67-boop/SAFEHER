@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Flag, Route, X } from 'lucide-react';
 import { LanguageProvider, useLanguage } from './i18n/LanguageContext';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { SettingsProvider, useSettings } from './contexts/SettingsContext';
@@ -19,6 +18,9 @@ import SosCountdownOverlay from './components/SosCountdownOverlay';
 import AuthPage from './pages/AuthPage';
 import HomePage from './pages/HomePage';
 import MapPage from './pages/MapPage';
+import SafeRoutePage from './pages/SafeRoutePage';
+import EvidenceVaultPage from './pages/EvidenceVaultPage';
+import ReportPage from './pages/ReportPage';
 import ContactsPage from './pages/ContactsPage';
 import HistoryPage from './pages/HistoryPage';
 import AdminPage from './pages/AdminPage';
@@ -26,7 +28,18 @@ import ProfilePage from './pages/ProfilePage';
 import SettingsPage from './pages/SettingsPage';
 import AcknowledgePage from './pages/AcknowledgePage';
 
-const VALID_TABS = ['home', 'map', 'contacts', 'history', 'admin', 'profile', 'settings'];
+const VALID_TABS = [
+  'home',
+  'map',
+  'route',
+  'evidence',
+  'report',
+  'contacts',
+  'history',
+  'admin',
+  'profile',
+  'settings',
+];
 
 function readAckParamsFromUrl() {
   const params = new URLSearchParams(window.location.search);
@@ -46,7 +59,6 @@ function SafeHerWorkspace() {
   const install = useInstallPrompt();
 
   const [ackView, setAckView] = useState(readAckParamsFromUrl);
-  const [soonModal, setSoonModal] = useState(null); // 'safeRoute' | 'reports' | null
 
   const [activeTab, setActiveTab] = useState(() => {
     const params = new URLSearchParams(window.location.search);
@@ -117,7 +129,6 @@ function SafeHerWorkspace() {
     sos.refreshEvents();
   };
 
-  // Dedicated Contact Acknowledgement page works straight from an alert link
   if (ackView) {
     return (
       <AcknowledgePage
@@ -160,7 +171,6 @@ function SafeHerWorkspace() {
             voiceSettings={voiceSettings}
             onNavigate={setActiveTab}
             onOpenAck={handleOpenAck}
-            onOpenSoon={setSoonModal}
             onToggleVoiceListening={() =>
               updateVoiceSettings({ voiceSosEnabled: !voiceSettings.voiceSosEnabled })
             }
@@ -168,6 +178,20 @@ function SafeHerWorkspace() {
         )}
 
         {activeTab === 'map' && <MapPage activeLocation={sos.liveLocation} />}
+
+        {activeTab === 'route' && <SafeRoutePage activeLocation={sos.liveLocation} />}
+
+        {activeTab === 'evidence' && (
+          <EvidenceVaultPage uid={authUser.uid} activeEvent={sos.activeEvent} />
+        )}
+
+        {activeTab === 'report' && (
+          <ReportPage
+            uid={authUser.uid}
+            activeLocation={sos.liveLocation}
+            onOpenAdmin={() => setActiveTab('admin')}
+          />
+        )}
 
         {activeTab === 'contacts' && (
           <ContactsPage
@@ -216,57 +240,6 @@ function SafeHerWorkspace() {
           triggerSource={sos.triggerSource}
           onCancel={sos.cancelCountdown}
         />
-      )}
-
-      {/* Honest placeholder modal for later-phase quick actions */}
-      {soonModal && (
-        <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          onClick={() => setSoonModal(null)}
-        >
-          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
-            <div className="row row--between">
-              <div className="row" style={{ gap: 10 }}>
-                <span className="screen-icon-badge">
-                  {soonModal === 'safeRoute' ? <Route size={20} /> : <Flag size={20} />}
-                </span>
-                <div>
-                  <h2>
-                    {soonModal === 'safeRoute'
-                      ? t('home.actionSafeRoute')
-                      : t('home.actionReport')}
-                  </h2>
-                  <span className="tag tag--demo">{t('home.comingSoon')}</span>
-                </div>
-              </div>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label="Close"
-                onClick={() => setSoonModal(null)}
-              >
-                <X size={18} />
-              </button>
-            </div>
-            <p className="muted">
-              {soonModal === 'safeRoute'
-                ? t('home.safeRouteSoonDesc')
-                : t('home.reportSoonDesc')}
-            </p>
-            <button
-              type="button"
-              className="btn btn--primary btn--full"
-              onClick={() => {
-                setSoonModal(null);
-                setActiveTab('map');
-              }}
-            >
-              {t('home.viewFullMap')}
-            </button>
-          </div>
-        </div>
       )}
     </>
   );

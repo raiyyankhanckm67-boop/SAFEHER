@@ -520,6 +520,7 @@ export async function acknowledgeSosEvent({ eventId, contact, channel = 'link', 
     return submitRemoteAcknowledgement({
       eventId,
       token,
+      contactId: contact?.id,
       contactName: contact?.name,
       contactPhone: contact?.phone,
       priority: contact?.priority,
@@ -714,7 +715,113 @@ export function subscribeAllSosEventsForAdmin(callback) {
   );
 }
 
+/* ==================== ANONYMOUS REPORTS COLLECTION (PHASE 3) ==================== */
+
+const DEMO_REPORTS_KEY = 'safeher_demo_reports';
+
+export async function createAnonymousReport({
+  uid,
+  lat,
+  lng,
+  category,
+  severity = 0.6,
+  description = '',
+  incidentTime = '',
+}) {
+  const nowMs = Date.now();
+  const payload = {
+    userId: uid, // Stored for ownership/rate-limit rules only; NEVER exposed on public/admin anonymous view
+    lat: Number(lat),
+    lng: Number(lng),
+    category: String(category || 'Other').slice(0, 60),
+    severity: Math.max(0.1, Math.min(1, Number(severity) || 0.6)),
+    description: String(description || '').trim().slice(0, 500),
+    incidentTime: String(incidentTime || new Date(nowMs).toISOString()).slice(0, 40),
+    anonymous: true,
+    status: 'pending', // Must be approved by Admin before feeding danger heatmap
+    reviewedAt: null,
+    reviewedBy: null,
+    createdAt: isFirebaseConfigured ? Timestamp.now() : nowMs,
+  };
+
+  if (!isFirebaseConfigured) {
+    const map = readDemoMap(DEMO_REPORTS_KEY);
+    const id = makeId('report');
+    map[id] = { id, ...payload };
+    writeDemoMap(DEMO_REPORTS_KEY, map);
+    return map[id];
+  }
+
+  const ref = await addDoc(collection(db, 'reports'), payload);
+  return { id: ref.id, ...payload };
+}
+
+export async function listReportsForAdmin() {
+  if (!isFirebaseConfigured) {
+    const map = readDemoMap(DEMO_REPORTS_KEY);
+    return Object.values(map)
+      .sort((a, b) => normalizeTimestampMs(b.createdAt) - normalizeTimestampMs(a.createdAt))
+      .map(({ userId: _hidden, ...anon }) => anon); // Strip identity even in demo Admin view
+  }
+
+  const q = query(collection(db, 'reports'), orderBy('createdAt', 'desc'), limit(50));
+  const snap = await getDocs(q);
+  return snap.docs.map((d) => {
+    const { userId: _hidden, ...anon } = d.data();
+    return { id: d.id, ...anon };
+  });
+}
+
+export async function moderateReport({ reportId, decision, adminUid = 'demo_admin' }) {
+  const nextStatus = decision === 'approved' ? 'approved' : 'rejected';
+  const now = isFirebaseConfigured ? Timestamp.now() : Date.now();
+
+  if (!isFirebaseConfigured) {
+    const map = readDemoMap(DEMO_REPORTS_KEY);
+    if (map[reportId]) {
+      map[reportId] = {
+        ...map[reportId],
+        status: nextStatus,
+        reviewedAt: now,
+        reviewedBy: adminUid,
+      };
+      writeDemoMap(DEMO_REPORTS_KEY, map);
+      return map[reportId];
+    }
+    return null;
+  }
+
+  await updateDoc(doc(db, 'reports', reportId), {
+    status: nextStatus,
+    reviewedAt: now,
+    reviewedBy: adminUid,
+  });
+  return { id: reportId, status: nextStatus, reviewedAt: now, reviewedBy: adminUid };
+}
+
 /* ==================== DANGER ZONES COLLECTION ==================== */
+
+function mergeApprovedDemoReportsIntoZones(baseZones) {
+  const reportsMap = readDemoMap(DEMO_REPORTS_KEY);
+  const approved = Object.values(reportsMap).filter((r) => r.status === 'approved');
+  if (!approved.length) return baseZones;
+
+  const reportZones = approved.map((r) => ({
+    id: `approved-report-${r.id}`,
+    name: `${r.category} (Approved Report)`,
+    area: 'Community report (Demo Admin approved)',
+    lat: Number(r.lat),
+    lng: Number(r.lng),
+    radiusMeters: 300,
+    dayRisk: Math.min(0.95, Number((0.25 + (r.severity || 0.6) * 0.55).toFixed(2))),
+    nightRisk: Math.min(0.98, Number((0.4 + (r.severity || 0.6) * 0.55).toFixed(2))),
+    factors: [r.description || 'Anonymous community incident report'],
+    isDemoData: true,
+    isApprovedReport: true,
+  }));
+
+  return [...baseZones, ...reportZones];
+}
 
 export async function listDangerZones() {
   if (!isFirebaseConfigured) {
@@ -726,7 +833,7 @@ export async function listDangerZones() {
       });
       writeDemoMap(DEMO_KEYS.danger_zones, seeded);
     }
-    return SAMPLE_DANGER_ZONES;
+    return mergeApprovedDemoReportsIntoZones(SAMPLE_DANGER_ZONES);
   }
 
   try {

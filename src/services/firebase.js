@@ -5,6 +5,8 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
+import { getFunctions } from 'firebase/functions';
+import { getStorage } from 'firebase/storage';
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || '',
@@ -17,6 +19,7 @@ const firebaseConfig = {
 
 export const vapidKey = import.meta.env.VITE_FIREBASE_VAPID_KEY || '';
 export const functionsBaseUrl = (import.meta.env.VITE_FUNCTIONS_BASE_URL || '').replace(/\/+$/, '');
+export const functionsRegion = import.meta.env.VITE_FUNCTIONS_REGION || 'asia-south1';
 export const appBaseUrl = (import.meta.env.VITE_APP_BASE_URL || '').replace(/\/+$/, '');
 
 const forceDemo = String(import.meta.env.VITE_FORCE_DEMO_MODE || '').toLowerCase() === 'true';
@@ -41,17 +44,21 @@ export const isFcmConfigured =
   !vapidKey.includes('your_');
 export const isFunctionsConfigured =
   isFirebaseConfigured &&
-  typeof functionsBaseUrl === 'string' &&
-  functionsBaseUrl.startsWith('http');
+  (String(import.meta.env.VITE_USE_CLOUD_FUNCTIONS || '').toLowerCase() === 'true' ||
+    (typeof functionsBaseUrl === 'string' && functionsBaseUrl.startsWith('http')));
 
 let app = null;
 let auth = null;
 let db = null;
+let functions = null;
+let storage = null;
 
 if (isFirebaseConfigured) {
   app = initializeApp(firebaseConfig);
   auth = getAuth(app);
   db = getFirestore(app);
+  functions = getFunctions(app, functionsRegion);
+  storage = getStorage(app);
 }
 
-export { app, auth, db, firebaseConfig };
+export { app, auth, db, functions, storage, firebaseConfig };

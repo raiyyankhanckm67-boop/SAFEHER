@@ -5,7 +5,7 @@
  * every alert channel explicitly marks `simulated: true` and `status: 'simulated'`.
  * SafeHer never pretends a real alert was delivered.
  */
-import { app, appBaseUrl, functionsBaseUrl, isFcmConfigured, isFunctionsConfigured, vapidKey } from './firebase';
+import { app, appBaseUrl, isFcmConfigured, isFunctionsConfigured, vapidKey } from './firebase';
 import { getOsmUrl } from './locationService';
 
 export const ESCALATION_INTERVAL_MS = 2 * 60 * 1000; // 2 minutes
@@ -138,22 +138,38 @@ export function buildAdminEscalationEntry(step) {
 }
 
 /**
- * Optionally sends acknowledgement through Cloud Function HTTPS endpoint when deployed.
+ * Calls the `acknowledgeSos` HTTPS Callable Cloud Function securely with token verification.
  */
-export async function submitRemoteAcknowledgement({ eventId, token, contactName, contactPhone, priority, channel, note }) {
+export async function submitRemoteAcknowledgement({
+  eventId,
+  token,
+  contactId,
+  contactName,
+  contactPhone,
+  priority,
+  channel,
+  note,
+}) {
   if (!isFunctionsConfigured) {
-    throw new Error('Cloud Functions URL not configured.');
+    throw new Error('Cloud Functions not enabled (set VITE_USE_CLOUD_FUNCTIONS=true in .env).');
   }
-  const resp = await fetch(`${functionsBaseUrl}/acknowledgeSosAlert`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ eventId, token, contactName, contactPhone, priority, channel, note }),
+  const { httpsCallable } = await import('firebase/functions');
+  const { functions } = await import('./firebase');
+  if (!functions) {
+    throw new Error('Firebase Functions client is unavailable.');
+  }
+  const ackFn = httpsCallable(functions, 'acknowledgeSos');
+  const result = await ackFn({
+    eventId,
+    token,
+    contactId,
+    contactName,
+    contactPhone,
+    priority,
+    channel,
+    note,
   });
-  const data = await resp.json();
-  if (!resp.ok) {
-    throw new Error(data?.error || 'Acknowledgement failed.');
-  }
-  return data;
+  return result.data;
 }
 
 /**

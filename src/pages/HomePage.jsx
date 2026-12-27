@@ -2,15 +2,20 @@ import {
   CheckCircle2,
   ChevronRight,
   Flag,
-  History,
+  Lock,
+  MessageSquare,
   Mic,
   MicOff,
   PhoneCall,
+  RefreshCw,
   Route,
   ShieldCheck,
+  Trash2,
   Users,
+  WifiOff,
 } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
+import { buildSmsFallbackHref } from '../services/offlineQueueService';
 import { VOICE_LANGUAGES } from '../services/voiceService';
 import ActiveSosPanel from '../components/ActiveSosPanel';
 import EmergencyHelplines from '../components/EmergencyHelplines';
@@ -24,11 +29,11 @@ export default function HomePage({
   voiceSettings,
   onNavigate,
   onOpenAck,
-  onOpenSoon,
   onToggleVoiceListening,
 }) {
   const { t } = useLanguage();
   const topContacts = contacts.slice(0, 3);
+  const firstContact = contacts[0] || null;
   const voiceLangObj = VOICE_LANGUAGES.find((l) => l.code === voiceSettings.voiceLanguage);
   const firstName = (profile?.displayName || '').trim().split(' ')[0];
 
@@ -63,6 +68,73 @@ export default function HomePage({
         </div>
       )}
 
+      {sos.queuedNotice && (
+        <div className="banner banner--amber" role="status">
+          <WifiOff size={18} />
+          <span>{sos.queuedNotice}</span>
+        </div>
+      )}
+
+      {/* Offline SOS Queue Card (IndexedDB) + SMS fallback */}
+      {sos.offlineQueue.length > 0 && (
+        <section className="card card--sos" aria-live="polite">
+          <div className="row row--between">
+            <div className="row" style={{ gap: 8 }}>
+              <WifiOff size={18} color="var(--coral-600)" />
+              <h3>{t('offline.queueTitle')} ({sos.offlineQueue.length})</h3>
+            </div>
+            <button
+              id="sync-offline-queue-btn"
+              type="button"
+              className="btn btn--primary"
+              style={{ minHeight: 36, padding: '0 10px', fontSize: '0.78rem' }}
+              disabled={sos.syncingQueue}
+              onClick={sos.syncOfflineQueue}
+            >
+              <RefreshCw size={13} />
+              {sos.syncingQueue ? '…' : t('offline.syncNow')}
+            </button>
+          </div>
+          <p className="micro">{t('offline.queueDesc')}</p>
+
+          {sos.offlineQueue.map((item) => {
+            const loc = item.payload?.location;
+            const smsHref = buildSmsFallbackHref({
+              phone: firstContact?.phone || '112',
+              userName: item.payload?.userName,
+              location: loc,
+            });
+            return (
+              <div key={item.localId} className="alert-item">
+                <div className="row row--between">
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: '0.86rem' }}>
+                      {t('offline.queuedItem')} · {new Date(item.queuedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    </div>
+                    <div className="micro" style={{ fontFamily: 'ui-monospace, monospace' }}>
+                      {loc ? `${loc.lat.toFixed(5)}, ${loc.lng.toFixed(5)}` : '—'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="icon-btn icon-btn--danger"
+                    style={{ width: 34, height: 34 }}
+                    aria-label="Remove queued SOS"
+                    onClick={() => sos.removeQueuedItem(item.localId)}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+                <a href={smsHref} className="btn btn--secondary btn--full" style={{ minHeight: 38, fontSize: '0.8rem' }}>
+                  <MessageSquare size={14} />
+                  {t('offline.smsFallbackBtn')}
+                </a>
+              </div>
+            );
+          })}
+        </section>
+      )}
+
       {sos.phase === 'active' ? (
         <ActiveSosPanel
           activeEvent={sos.activeEvent}
@@ -70,6 +142,7 @@ export default function HomePage({
           escalationSecondsLeft={sos.escalationSecondsLeft}
           onEscalateDemo={sos.triggerManualEscalationDemo}
           onOpenAck={onOpenAck}
+          onOpenEvidence={() => onNavigate('evidence')}
           onMarkSafe={sos.markSafe}
           onOpenMap={() => onNavigate('map')}
         />
@@ -137,10 +210,21 @@ export default function HomePage({
               <p className="micro" style={{ color: 'var(--sos-strong)' }}>{voice.error}</p>
             )}
           </div>
+
+          <button
+            id="test-offline-queue-btn"
+            type="button"
+            className="btn btn--ghost"
+            style={{ minHeight: 36, fontSize: '0.78rem' }}
+            onClick={sos.queueOfflineDemoSos}
+          >
+            <WifiOff size={14} />
+            {t('offline.testQueueBtn')}
+          </button>
         </section>
       )}
 
-      {/* Quick Action Cards */}
+      {/* Phase 3 Quick Action Cards — all fully live */}
       <section className="page-section" style={{ gap: 10 }}>
         <h2>{t('home.quickActions')}</h2>
         <div className="quick-grid">
@@ -148,14 +232,29 @@ export default function HomePage({
             type="button"
             className="quick-tile"
             id="quick-safe-route"
-            onClick={() => onOpenSoon('safeRoute')}
+            onClick={() => onNavigate('route')}
           >
-            <span className="quick-tile__icon quick-tile__icon--plum">
+            <span className="quick-tile__icon quick-tile__icon--teal">
               <Route size={20} />
             </span>
             <div>
               <div className="quick-tile__title">{t('home.actionSafeRoute')}</div>
-              <div className="quick-tile__sub">{t('home.comingSoon')}</div>
+              <div className="quick-tile__sub">{t('route.tileSub')}</div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            className="quick-tile"
+            id="quick-evidence"
+            onClick={() => onNavigate('evidence')}
+          >
+            <span className="quick-tile__icon quick-tile__icon--coral">
+              <Lock size={20} />
+            </span>
+            <div>
+              <div className="quick-tile__title">{t('evidence.tileTitle')}</div>
+              <div className="quick-tile__sub">{t('evidence.tileSub')}</div>
             </div>
           </button>
 
@@ -163,14 +262,14 @@ export default function HomePage({
             type="button"
             className="quick-tile"
             id="quick-report"
-            onClick={() => onOpenSoon('reports')}
+            onClick={() => onNavigate('report')}
           >
             <span className="quick-tile__icon quick-tile__icon--amber">
               <Flag size={20} />
             </span>
             <div>
               <div className="quick-tile__title">{t('home.actionReport')}</div>
-              <div className="quick-tile__sub">{t('home.comingSoon')}</div>
+              <div className="quick-tile__sub">{t('report.tileSub')}</div>
             </div>
           </button>
 
@@ -180,27 +279,12 @@ export default function HomePage({
             id="quick-contacts"
             onClick={() => onNavigate('contacts')}
           >
-            <span className="quick-tile__icon quick-tile__icon--coral">
+            <span className="quick-tile__icon quick-tile__icon--plum">
               <Users size={20} />
             </span>
             <div>
               <div className="quick-tile__title">{t('nav.contacts')}</div>
               <div className="quick-tile__sub">{contacts.length} {t('home.savedCount')}</div>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            className="quick-tile"
-            id="quick-history"
-            onClick={() => onNavigate('history')}
-          >
-            <span className="quick-tile__icon quick-tile__icon--teal">
-              <History size={20} />
-            </span>
-            <div>
-              <div className="quick-tile__title">{t('nav.history')}</div>
-              <div className="quick-tile__sub">{sos.recentEvents.length} {t('home.eventsCount')}</div>
             </div>
           </button>
         </div>

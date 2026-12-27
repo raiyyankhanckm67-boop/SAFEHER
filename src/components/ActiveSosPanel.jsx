@@ -39,6 +39,7 @@ export default function ActiveSosPanel({
   escalationSecondsLeft,
   onEscalateDemo,
   onOpenAck,
+  onOpenEvidence,
   onMarkSafe,
   onOpenMap,
 }) {
@@ -292,6 +293,17 @@ export default function ActiveSosPanel({
           {t('home.shareCoords')}
         </button>
       </div>
+
+      {onOpenEvidence && (
+        <button
+          id="active-sos-evidence-btn"
+          type="button"
+          className="btn btn--primary btn--full"
+          onClick={onOpenEvidence}
+        >
+          {t('evidence.sosQuickBtn')}
+        </button>
+      )}
 
       <button type="button" className="btn btn--ghost" onClick={handleCopy} style={{ minHeight: 38 }}>
         <Copy size={15} />

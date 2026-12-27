@@ -9,6 +9,11 @@ import {
   resolveSosEvent,
   subscribeSosEvent,
 } from '../services/db';
+import {
+  enqueueOfflineSos,
+  listQueuedOfflineSos,
+  removeQueuedOfflineSos,
+} from '../services/offlineQueueService';
 import { distanceMeters, getCurrentLocation, watchLocation } from '../services/locationService';
 import { getActiveCue, getCountdownCue, speakText } from '../services/voiceService';
 
@@ -25,6 +30,9 @@ export function useSOS({ uid, profile, contacts, language, voiceSettings, shareM
   const [recentEvents, setRecentEvents] = useState([]);
   const [safeBanner, setSafeBanner] = useState(false);
   const [escalationSecondsLeft, setEscalationSecondsLeft] = useState(null);
+  const [offlineQueue, setOfflineQueue] = useState([]);
+  const [syncingQueue, setSyncingQueue] = useState(false);
+  const [queuedNotice, setQueuedNotice] = useState('');
 
   const countdownTimerRef = useRef(null);
   const stopWatchRef = useRef(null);
@@ -43,7 +51,44 @@ export function useSOS({ uid, profile, contacts, language, voiceSettings, shareM
     setRecentEvents(list);
   }, [uid]);
 
-  // Restore active SOS event & load history on sign-in
+  const refreshQueue = useCallback(async () => {
+    const items = await listQueuedOfflineSos();
+    setOfflineQueue(items);
+    return items;
+  }, []);
+
+  const syncOfflineQueue = useCallback(async () => {
+    if (!uid || (typeof navigator !== 'undefined' && !navigator.onLine)) return 0;
+    const queued = await listQueuedOfflineSos();
+    if (!queued.length) return 0;
+
+    setSyncingQueue(true);
+    let syncedCount = 0;
+    try {
+      for (const item of queued) {
+        try {
+          const created = await createSosEvent(item.payload);
+          await removeQueuedOfflineSos(item.localId);
+          syncedCount += 1;
+          setActiveEvent(created);
+          setPhase('active');
+        } catch {
+          // Keep in IndexedDB until network recovers
+        }
+      }
+      await refreshQueue();
+      await refreshEvents();
+      if (syncedCount > 0) {
+        setQueuedNotice(`Synced ${syncedCount} queued offline SOS event${syncedCount > 1 ? 's' : ''}.`);
+        setTimeout(() => setQueuedNotice(''), 6000);
+      }
+    } finally {
+      setSyncingQueue(false);
+    }
+    return syncedCount;
+  }, [uid, refreshQueue, refreshEvents]);
+
+  // Restore active SOS event, history & offline queue on sign-in
   useEffect(() => {
     let mounted = true;
     if (!uid) {
@@ -54,6 +99,7 @@ export function useSOS({ uid, profile, contacts, language, voiceSettings, shareM
     }
 
     (async () => {
+      await refreshQueue();
       const existing = await getActiveSosEvent(uid);
       if (!mounted) return;
       if (existing) {
@@ -67,9 +113,18 @@ export function useSOS({ uid, profile, contacts, language, voiceSettings, shareM
     return () => {
       mounted = false;
     };
-  }, [uid, refreshEvents]);
+  }, [uid, refreshEvents, refreshQueue]);
 
-  // Real-time subscription to the active SOS event (live acknowledgement & escalation updates)
+  // Auto-replay IndexedDB offline SOS queue when internet returns
+  useEffect(() => {
+    const handleOnline = () => {
+      syncOfflineQueue();
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [syncOfflineQueue]);
+
+  // Real-time subscription to active SOS event
   useEffect(() => {
     if (!activeEvent?.id || phase !== 'active') return undefined;
     return subscribeSosEvent(activeEvent.id, (updated) => {
@@ -82,7 +137,7 @@ export function useSOS({ uid, profile, contacts, language, voiceSettings, shareM
     });
   }, [activeEvent?.id, phase, refreshEvents]);
 
-  // 2-minute live escalation timer (runs until acknowledged or user marks "I am safe")
+  // 2-minute live escalation timer
   useEffect(() => {
     if (phase !== 'active' || !activeEvent || activeEvent.acknowledged || !activeEvent.nextEscalationAt) {
       setEscalationSecondsLeft(null);
@@ -120,7 +175,6 @@ export function useSOS({ uid, profile, contacts, language, voiceSettings, shareM
     }
   }, []);
 
-  // Keep continuous GPS tracking running while SOS is active
   useEffect(() => {
     if (phase !== 'active' || !activeEvent?.id) {
       stopTracking();
@@ -153,14 +207,14 @@ export function useSOS({ uid, profile, contacts, language, voiceSettings, shareM
   }, [phase, activeEvent?.id, stopTracking]);
 
   const activateSos = useCallback(
-    async (source = 'button') => {
+    async (source = 'button', { forceOfflineQueue = false } = {}) => {
       if (!uid) return;
       const quickLoc = liveLocation || (await getCurrentLocation(1800));
       setLiveLocation(quickLoc);
       lastWriteAtRef.current = Date.now();
       lastLoggedLocRef.current = quickLoc;
 
-      const created = await createSosEvent({
+      const sosPayload = {
         uid,
         userName: profile?.displayName || profile?.email || profile?.phoneNumber || 'SafeHer User',
         location: quickLoc,
@@ -169,21 +223,42 @@ export function useSOS({ uid, profile, contacts, language, voiceSettings, shareM
         language,
         shareMedicalInSos,
         medicalInfo: profile?.medicalInfo || null,
-      });
+      };
 
-      setActiveEvent(created);
-      setPhase('active');
-      if (navigator.vibrate) navigator.vibrate([250, 120, 250]);
-      speakText(getActiveCue(voiceSettings?.voiceLanguage || 'en-IN'), voiceSettings);
-      await refreshEvents();
+      const isOffline = forceOfflineQueue || (typeof navigator !== 'undefined' && !navigator.onLine);
+
+      if (isOffline) {
+        await enqueueOfflineSos(sosPayload);
+        await refreshQueue();
+        setPhase('idle');
+        setQueuedNotice('No internet — SOS saved to IndexedDB Offline Queue. Will auto-send when back online.');
+        if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+        return;
+      }
+
+      try {
+        const created = await createSosEvent(sosPayload);
+        setActiveEvent(created);
+        setPhase('active');
+        if (navigator.vibrate) navigator.vibrate([250, 120, 250]);
+        speakText(getActiveCue(voiceSettings?.voiceLanguage || 'en-IN'), voiceSettings);
+        await refreshEvents();
+      } catch {
+        // Network write failure -> durably queue offline in IndexedDB
+        await enqueueOfflineSos(sosPayload);
+        await refreshQueue();
+        setPhase('idle');
+        setQueuedNotice('Network error — SOS safely queued in IndexedDB and will auto-send when reconnected.');
+      }
     },
-    [uid, profile, liveLocation, contacts, language, shareMedicalInSos, voiceSettings, refreshEvents]
+    [uid, profile, liveLocation, contacts, language, shareMedicalInSos, voiceSettings, refreshEvents, refreshQueue]
   );
 
   const startCountdown = useCallback(
     (source = 'button') => {
       if (phase !== 'idle') return;
       setSafeBanner(false);
+      setQueuedNotice('');
       setTriggerSource(source);
       setSecondsLeft(COUNTDOWN_SECONDS);
       setPhase('countdown');
@@ -246,6 +321,18 @@ export function useSOS({ uid, profile, contacts, language, voiceSettings, shareM
     setTimeout(() => setSafeBanner(false), 6000);
   }, [activeEvent?.id, stopTracking, refreshEvents]);
 
+  const queueOfflineDemoSos = useCallback(async () => {
+    await activateSos('button', { forceOfflineQueue: true });
+  }, [activateSos]);
+
+  const removeQueuedItem = useCallback(
+    async (localId) => {
+      await removeQueuedOfflineSos(localId);
+      await refreshQueue();
+    },
+    [refreshQueue]
+  );
+
   useEffect(
     () => () => {
       clearInterval(countdownTimerRef.current);
@@ -263,10 +350,16 @@ export function useSOS({ uid, profile, contacts, language, voiceSettings, shareM
     recentEvents,
     safeBanner,
     escalationSecondsLeft,
+    offlineQueue,
+    syncingQueue,
+    queuedNotice,
     startCountdown,
     cancelCountdown,
     triggerManualEscalationDemo,
     markSafe,
     refreshEvents,
+    syncOfflineQueue,
+    queueOfflineDemoSos,
+    removeQueuedItem,
   };
 }
