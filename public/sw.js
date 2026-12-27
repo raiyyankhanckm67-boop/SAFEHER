@@ -1,5 +1,5 @@
-/* SafeHer Service Worker — Offline App Shell (v2) */
-const CACHE_VERSION = 'safeher-v2';
+/* SafeHer Service Worker — Offline App Shell (v3) */
+const CACHE_VERSION = 'safeher-v3';
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 

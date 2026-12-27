@@ -44,7 +44,7 @@ export default function HomePage({
         <div className="row row--between">
           <div>
             <div style={{ fontSize: '0.76rem', opacity: 0.85, fontWeight: 600 }}>
-              {t('app.name')} · {t('app.phase')}
+              {t('app.name')} · {t('app.tagline')}
             </div>
             <h1 style={{ color: '#fff', marginTop: 2 }}>
               {firstName ? `${t('home.greeting')}, ${firstName}` : t('home.readyStatus')}

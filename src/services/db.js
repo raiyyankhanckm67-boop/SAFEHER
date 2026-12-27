@@ -38,6 +38,7 @@ import {
   generateAckToken,
   submitRemoteAcknowledgement,
 } from './alertService';
+import { isNightHourIst, recomputeAllZones } from './riskEngine';
 
 const DEMO_KEYS = {
   users: 'safeher_demo_users',
@@ -708,7 +709,7 @@ export function subscribeAllSosEventsForAdmin(callback) {
         isDemoPreview: false,
         error:
           err?.code === 'permission-denied'
-            ? 'Admin access requires the `admin: true` Firebase custom claim (see PHASE2_SETUP.md).'
+            ? 'This account does not have permission to view admin alerts.'
             : err?.message || 'Unable to load admin alerts.',
       });
     }
@@ -786,6 +787,7 @@ export async function moderateReport({ reportId, decision, adminUid = 'demo_admi
         reviewedBy: adminUid,
       };
       writeDemoMap(DEMO_REPORTS_KEY, map);
+      notifyZonesUpdated();
       return map[reportId];
     }
     return null;
@@ -796,53 +798,217 @@ export async function moderateReport({ reportId, decision, adminUid = 'demo_admi
     reviewedAt: now,
     reviewedBy: adminUid,
   });
+  notifyZonesUpdated();
   return { id: reportId, status: nextStatus, reviewedAt: now, reviewedBy: adminUid };
 }
 
-/* ==================== DANGER ZONES COLLECTION ==================== */
+/* ==================== DANGER ZONES & HEATMAP MANAGER (PHASE 4) ==================== */
 
-function mergeApprovedDemoReportsIntoZones(baseZones) {
-  const reportsMap = readDemoMap(DEMO_REPORTS_KEY);
-  const approved = Object.values(reportsMap).filter((r) => r.status === 'approved');
-  if (!approved.length) return baseZones;
+const MANAGED_ZONES_KEY = 'safeher_managed_danger_zones';
+const zoneListeners = new Set();
 
-  const reportZones = approved.map((r) => ({
+function notifyZonesUpdated() {
+  zoneListeners.forEach((cb) => {
+    try {
+      cb();
+    } catch {
+      // Ignore listener errors
+    }
+  });
+}
+
+export function subscribeDangerZones(callback) {
+  zoneListeners.add(callback);
+  return () => zoneListeners.delete(callback);
+}
+
+function readManagedZonesOverride() {
+  try {
+    const raw = localStorage.getItem(MANAGED_ZONES_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeManagedZonesOverride(zones) {
+  try {
+    localStorage.setItem(MANAGED_ZONES_KEY, JSON.stringify(zones));
+  } catch {
+    // Ignore storage issues
+  }
+  notifyZonesUpdated();
+}
+
+function getBaseZonesSync() {
+  const override = readManagedZonesOverride();
+  if (override && override.length >= 0) return override;
+  return SAMPLE_DANGER_ZONES.map((z) => ({
+    ...z,
+    baseDayRisk: z.dayRisk,
+    baseNightRisk: z.nightRisk,
+  }));
+}
+
+export async function saveManagedZone(zoneInput) {
+  const current = getBaseZonesSync();
+  const id = zoneInput.id || makeId('zone');
+  const dayVal = Math.max(0.05, Math.min(0.95, Number(zoneInput.baseDayRisk ?? zoneInput.dayRisk ?? 0.35)));
+  const nightVal = Math.max(0.05, Math.min(0.99, Number(zoneInput.baseNightRisk ?? zoneInput.nightRisk ?? 0.65)));
+
+  const normalized = {
+    id,
+    name: String(zoneInput.name || 'Custom Risk Zone').trim().slice(0, 100),
+    area: String(zoneInput.area || 'Bengaluru').trim().slice(0, 100),
+    lat: Number(Number(zoneInput.lat).toFixed(6)),
+    lng: Number(Number(zoneInput.lng).toFixed(6)),
+    radiusMeters: Math.max(100, Math.min(2000, Math.round(Number(zoneInput.radiusMeters) || 350))),
+    baseDayRisk: dayVal,
+    baseNightRisk: nightVal,
+    dayRisk: dayVal,
+    nightRisk: nightVal,
+    factors: Array.isArray(zoneInput.factors)
+      ? zoneInput.factors.filter(Boolean).slice(0, 5)
+      : String(zoneInput.factors || '')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .slice(0, 5),
+    isDemoData: true,
+    isCustomManaged: true,
+  };
+
+  const idx = current.findIndex((z) => z.id === id);
+  const next = idx >= 0
+    ? current.map((z, i) => (i === idx ? normalized : z))
+    : [normalized, ...current];
+
+  writeManagedZonesOverride(next);
+  return normalized;
+}
+
+export async function deleteManagedZone(zoneId) {
+  const current = getBaseZonesSync();
+  const next = current.filter((z) => z.id !== zoneId);
+  writeManagedZonesOverride(next);
+  return next;
+}
+
+export async function resetManagedZones() {
+  try {
+    localStorage.removeItem(MANAGED_ZONES_KEY);
+  } catch {
+    // Ignore
+  }
+  notifyZonesUpdated();
+  return listDangerZones();
+}
+
+function mergeApprovedReportsAsStandaloneZones(baseZones, approvedReports) {
+  if (!approvedReports.length) return baseZones;
+  const reportZones = approvedReports.map((r) => ({
     id: `approved-report-${r.id}`,
     name: `${r.category} (Approved Report)`,
-    area: 'Community report (Demo Admin approved)',
+    area: 'Community report (Admin approved)',
     lat: Number(r.lat),
     lng: Number(r.lng),
     radiusMeters: 300,
+    baseDayRisk: Math.min(0.95, Number((0.25 + (r.severity || 0.6) * 0.55).toFixed(2))),
+    baseNightRisk: Math.min(0.98, Number((0.4 + (r.severity || 0.6) * 0.55).toFixed(2))),
     dayRisk: Math.min(0.95, Number((0.25 + (r.severity || 0.6) * 0.55).toFixed(2))),
     nightRisk: Math.min(0.98, Number((0.4 + (r.severity || 0.6) * 0.55).toFixed(2))),
     factors: [r.description || 'Anonymous community incident report'],
     isDemoData: true,
     isApprovedReport: true,
   }));
-
   return [...baseZones, ...reportZones];
 }
 
-export async function listDangerZones() {
-  if (!isFirebaseConfigured) {
-    const cached = readDemoMap(DEMO_KEYS.danger_zones);
-    if (!Object.keys(cached).length) {
-      const seeded = {};
-      SAMPLE_DANGER_ZONES.forEach((z) => {
-        seeded[z.id] = z;
-      });
-      writeDemoMap(DEMO_KEYS.danger_zones, seeded);
+export async function listDangerZones({ forceTimeMode = null } = {}) {
+  const isNight =
+    forceTimeMode === 'night'
+      ? true
+      : forceTimeMode === 'day'
+        ? false
+        : isNightHourIst();
+
+  // Gather base zones (local managed override > Firestore danger_zones > Bengaluru sample defaults)
+  let baseZones = readManagedZonesOverride();
+  if (!baseZones) {
+    if (!isFirebaseConfigured) {
+      const cached = readDemoMap(DEMO_KEYS.danger_zones);
+      if (!Object.keys(cached).length) {
+        const seeded = {};
+        SAMPLE_DANGER_ZONES.forEach((z) => {
+          seeded[z.id] = z;
+        });
+        writeDemoMap(DEMO_KEYS.danger_zones, seeded);
+      }
+      baseZones = SAMPLE_DANGER_ZONES.map((z) => ({
+        ...z,
+        baseDayRisk: z.dayRisk,
+        baseNightRisk: z.nightRisk,
+      }));
+    } else {
+      try {
+        const snap = await getDocs(collection(db, 'danger_zones'));
+        if (!snap.empty) {
+          baseZones = snap.docs.map((d) => {
+            const data = d.data();
+            return {
+              id: d.id,
+              ...data,
+              baseDayRisk: data.baseDayRisk ?? data.dayRisk ?? 0.3,
+              baseNightRisk: data.baseNightRisk ?? data.nightRisk ?? 0.55,
+            };
+          });
+        }
+      } catch {
+        // Fallback cleanly to sample demo zones
+      }
+      if (!baseZones) {
+        baseZones = SAMPLE_DANGER_ZONES.map((z) => ({
+          ...z,
+          baseDayRisk: z.dayRisk,
+          baseNightRisk: z.nightRisk,
+        }));
+      }
     }
-    return mergeApprovedDemoReportsIntoZones(SAMPLE_DANGER_ZONES);
   }
 
-  try {
-    const snap = await getDocs(collection(db, 'danger_zones'));
-    if (!snap.empty) {
-      return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  // Gather approved reports & recent SOS events for client-side riskScoreUpdater math
+  let approvedReports = [];
+  let recentIncidents = [];
+
+  if (!isFirebaseConfigured) {
+    const reportsMap = readDemoMap(DEMO_REPORTS_KEY);
+    approvedReports = Object.values(reportsMap).filter((r) => r.status === 'approved');
+    const sosMap = readDemoMap(DEMO_KEYS.sos_events);
+    recentIncidents = Object.values(sosMap);
+  } else {
+    // On Spark plan without admin claim, these reads may be permission-denied — ignore gracefully
+    try {
+      const repSnap = await getDocs(
+        query(collection(db, 'reports'), where('status', '==', 'approved'), limit(50))
+      );
+      approvedReports = repSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    } catch {
+      // Non-admin clients cannot list reports collection directly (privacy rule)
     }
-  } catch {
-    // Fallback cleanly to sample demo zones
   }
-  return SAMPLE_DANGER_ZONES;
+
+  const combined = mergeApprovedReportsAsStandaloneZones(baseZones, approvedReports);
+  try {
+    return recomputeAllZones({
+      zones: combined,
+      reports: approvedReports,
+      recentIncidents,
+      isNight,
+    });
+  } catch (err) {
+    console.error('Risk engine computation failed, returning base zones:', err);
+    return combined;
+  }
 }

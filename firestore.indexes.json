@@ -75,13 +75,6 @@
       ]
     },
     {
-      "collectionGroup": "reports",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "createdAt", "order": "DESCENDING" }
-      ]
-    },
-    {
       "collectionGroup": "admin_alerts",
       "queryScope": "COLLECTION",
       "fields": [

@@ -13,7 +13,7 @@ const CATEGORIES = [
   'Other',
 ];
 
-export default function ReportPage({ uid, activeLocation, onOpenAdmin }) {
+export default function ReportPage({ uid, activeLocation, onDone }) {
   const { t } = useLanguage();
   const [category, setCategory] = useState(CATEGORIES[0]);
   const [severity, setSeverity] = useState(0.7);
@@ -66,7 +66,7 @@ export default function ReportPage({ uid, activeLocation, onOpenAdmin }) {
           </div>
         </div>
         <span className="tag tag--safe">
-          <ShieldCheck size={12} /> Anonymous
+          <ShieldCheck size={12} /> {t('report.anonBadge')}
         </span>
       </div>
 
@@ -82,9 +82,11 @@ export default function ReportPage({ uid, activeLocation, onOpenAdmin }) {
             <strong>{t('report.submittedTitle')}</strong>
           </div>
           <p className="micro">{t('report.submittedDesc')}</p>
-          <button type="button" className="btn btn--secondary" onClick={onOpenAdmin}>
-            {t('report.reviewInAdmin')}
-          </button>
+          {onDone && (
+            <button type="button" className="btn btn--secondary" onClick={onDone}>
+              {t('ack.backHome')}
+            </button>
+          )}
         </div>
       )}
 
@@ -145,7 +147,7 @@ export default function ReportPage({ uid, activeLocation, onOpenAdmin }) {
         <div className="card card--subtle" style={{ padding: '10px 12px', gap: 4 }}>
           <div className="row" style={{ gap: 6, fontSize: '0.82rem', fontWeight: 700 }}>
             <MapPin size={14} color="var(--coral-600)" />
-            {location ? `${location.lat.toFixed(5)}, ${location.lng.toFixed(5)}` : 'Locating…'}
+            {location ? `${location.lat.toFixed(5)}, ${location.lng.toFixed(5)}` : 'Finding your location…'}
           </div>
           <div className="micro">{t('report.locationHint')}</div>
         </div>

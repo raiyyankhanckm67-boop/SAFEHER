@@ -148,6 +148,35 @@ export async function sendPhoneOtp(phoneNumber, containerId = 'recaptcha-contain
   };
 }
 
+export async function signInAsAdmin({ email, password }) {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!isFirebaseConfigured) {
+    if (cleanEmail !== 'admin@safeher.demo' || password !== 'admin123') {
+      throw new Error('Invalid demo admin credentials. Use admin@safeher.demo / admin123.');
+    }
+    const adminUser = {
+      uid: 'demo_admin',
+      email: cleanEmail,
+      displayName: 'SafeHer Admin',
+      phoneNumber: '',
+      provider: 'email',
+      isDemoUser: true,
+      isDemoAdmin: true,
+    };
+    writeJson(DEMO_SESSION_KEY, adminUser);
+    notifyDemoListeners(adminUser);
+    return adminUser;
+  }
+
+  const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+  const tokenResult = await cred.user.getIdTokenResult(true);
+  if (tokenResult?.claims?.admin !== true) {
+    await firebaseSignOut(auth);
+    throw new Error('This account does not have admin access.');
+  }
+  return cred.user;
+}
+
 export async function signOutUser() {
   if (!isFirebaseConfigured) {
     localStorage.removeItem(DEMO_SESSION_KEY);

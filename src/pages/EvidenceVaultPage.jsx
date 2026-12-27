@@ -66,7 +66,7 @@ export default function EvidenceVaultPage({ uid, activeEvent }) {
       setNotice(t('evidence.savedEncrypted'));
       await loadItems();
     } catch (err) {
-      setError(err?.message || 'Could not encrypt and save photo.');
+      setError(err?.message || 'Could not save photo securely.');
     } finally {
       setBusy(false);
       e.target.value = '';
@@ -102,7 +102,7 @@ export default function EvidenceVaultPage({ uid, activeEvent }) {
           setNotice(t('evidence.savedEncrypted'));
           await loadItems();
         } catch (err) {
-          setError(err?.message || 'Could not save encrypted audio.');
+          setError(err?.message || 'Could not save audio securely.');
         } finally {
           setBusy(false);
         }
@@ -154,7 +154,9 @@ export default function EvidenceVaultPage({ uid, activeEvent }) {
             <p className="muted" style={{ marginTop: 2 }}>{t('evidence.subtitle')}</p>
           </div>
         </div>
-        <span className="tag tag--safe">AES-GCM</span>
+        <span className="tag tag--safe">
+          <Lock size={11} /> {t('evidence.encrypted')}
+        </span>
       </div>
 
       {!isStorageEnabled && (
@@ -274,7 +276,7 @@ export default function EvidenceVaultPage({ uid, activeEvent }) {
               <div className="row row--between" style={{ borderTop: '1px solid var(--border)', paddingTop: 8 }}>
                 <span className="micro">
                   {t('evidence.autoDeletesIn')} <strong>{getDaysRemaining(item.expiresAt)}d</strong>
-                  {item.simulated ? ' · IndexedDB' : ' · Storage'}
+                  {item.simulated ? ` · ${t('evidence.savedOnPhone')}` : ''}
                 </span>
                 <div className="row" style={{ gap: 6 }}>
                   <button

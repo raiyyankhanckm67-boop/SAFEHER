@@ -17,7 +17,6 @@ import {
 import { useLanguage } from '../i18n/LanguageContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { useAuth } from '../contexts/AuthContext';
-import { isFirebaseConfigured } from '../services/firebase';
 import { getAlertChannelStatus, requestFcmToken } from '../services/alertService';
 import {
   DEFAULT_VOICE_KEYWORDS,
@@ -82,7 +81,13 @@ export default function SettingsPage({ install, onNavigate, onSignOut }) {
     setFcmMessage('');
     try {
       const res = await requestFcmToken();
-      setFcmMessage(res.message);
+      setFcmMessage(
+        res.status === 'granted'
+          ? t('settings.pushEnabled')
+          : res.status === 'denied'
+            ? t('settings.pushDenied')
+            : t('settings.pushUnavailable')
+      );
       if (res.token) {
         await saveProfile({ fcmToken: res.token });
       }
@@ -155,7 +160,7 @@ export default function SettingsPage({ install, onNavigate, onSignOut }) {
         </div>
       </section>
 
-      {/* Phase 2 Alert Channels & Privacy */}
+      {/* Alert Notifications & Privacy */}
       <section className="card">
         <div className="row" style={{ gap: 8 }}>
           <Bell size={19} color="var(--coral-600)" />
@@ -165,13 +170,13 @@ export default function SettingsPage({ install, onNavigate, onSignOut }) {
 
         <div className="alert-channel-row">
           <span className={`channel-pill ${channels.push.configured ? 'channel-pill--sent' : 'channel-pill--sim'}`}>
-            <Bell size={12} /> Push (FCM): {channels.push.label}
+            <Bell size={12} /> {t('settings.channelPush')}: {channels.push.configured ? t('settings.ready') : t('alerts.simBadge')}
           </span>
           <span className={`channel-pill ${channels.whatsapp.configured ? 'channel-pill--sent' : 'channel-pill--sim'}`}>
-            <MessageCircle size={12} /> WhatsApp: {channels.whatsapp.label}
+            <MessageCircle size={12} /> WhatsApp: {channels.whatsapp.configured ? t('settings.ready') : t('alerts.simBadge')}
           </span>
           <span className={`channel-pill ${channels.sms.configured ? 'channel-pill--sent' : 'channel-pill--sim'}`}>
-            <MessageSquare size={12} /> SMS: {channels.sms.label}
+            <MessageSquare size={12} /> SMS: {channels.sms.configured ? t('settings.ready') : t('alerts.simBadge')}
           </span>
         </div>
 
@@ -321,7 +326,7 @@ export default function SettingsPage({ install, onNavigate, onSignOut }) {
         </div>
       </section>
 
-      {/* PWA Install */}
+      {/* Install App */}
       <section className="card">
         <div className="row" style={{ gap: 8 }}>
           <Smartphone size={19} color="var(--safe-strong)" />
@@ -340,25 +345,6 @@ export default function SettingsPage({ install, onNavigate, onSignOut }) {
             {t('settings.pwaInstallBtn')}
           </button>
         )}
-      </section>
-
-      {/* Backend Status */}
-      <section className="card">
-        <h2>{t('settings.systemHeading')}</h2>
-        <div className="kv-row">
-          <span className="kv-key">{t('settings.backendMode')}</span>
-          <span className="kv-val">
-            {isFirebaseConfigured ? t('app.firebaseMode') : t('app.demoMode')}
-          </span>
-        </div>
-        <div className="kv-row">
-          <span className="kv-key">{t('settings.phaseScope')}</span>
-          <span className="kv-val">{t('settings.phaseScopeValue')}</span>
-        </div>
-        <div className="card card--subtle" style={{ padding: 12, gap: 4 }}>
-          <div style={{ fontWeight: 700, fontSize: '0.82rem' }}>{t('settings.futureTitle')}</div>
-          <p className="micro">{t('settings.futureDesc')}</p>
-        </div>
       </section>
 
       {/* Account */}

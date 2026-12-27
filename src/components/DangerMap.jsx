@@ -90,7 +90,11 @@ export default function DangerMap({ userLocation, zones, timeMode }) {
     const renderLayers = async () => {
       // Load leaflet.heat lazily so window.L is already guaranteed
       if (typeof L.heatLayer !== 'function') {
-        await import('leaflet.heat');
+        try {
+          await import('leaflet.heat');
+        } catch (err) {
+          console.warn('leaflet.heat plugin unavailable, rendering circle zone overlays only:', err);
+        }
       }
       if (cancelled || !mapRef.current) return;
 

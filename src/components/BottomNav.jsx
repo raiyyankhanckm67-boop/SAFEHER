@@ -1,4 +1,4 @@
-import { History, MapPin, Settings, Shield, ShieldAlert, Users } from 'lucide-react';
+import { History, MapPin, Settings, ShieldAlert, Users } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 
 const TABS = [
@@ -6,7 +6,6 @@ const TABS = [
   { id: 'map', icon: MapPin, labelKey: 'nav.map' },
   { id: 'contacts', icon: Users, labelKey: 'nav.contacts' },
   { id: 'history', icon: History, labelKey: 'nav.history' },
-  { id: 'admin', icon: Shield, labelKey: 'nav.admin' },
   { id: 'settings', icon: Settings, labelKey: 'nav.settings' },
 ];
 
@@ -26,7 +25,7 @@ export default function BottomNav({ activeTab, onChangeTab }) {
             aria-current={isActive ? 'page' : undefined}
             onClick={() => onChangeTab(id)}
           >
-            <Icon size={19} strokeWidth={isActive ? 2.4 : 2} />
+            <Icon size={20} strokeWidth={isActive ? 2.4 : 2} />
             <span>{t(labelKey)}</span>
           </button>
         );

@@ -3,8 +3,9 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { AlertTriangle, Moon, Navigation, Route, Search, ShieldCheck, Sun } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
-import { listDangerZones } from '../services/db';
+import { listDangerZones, subscribeDangerZones } from '../services/db';
 import { DEMO_MAP_CENTER, getRiskLevel, getZoneRiskValue } from '../services/dangerZonesData';
+import { isNightHourIst } from '../services/riskEngine';
 import {
   findSafeAndShortestRoutes,
   formatDistance,
@@ -16,10 +17,7 @@ import {
 export default function SafeRoutePage({ activeLocation }) {
   const { t } = useLanguage();
   const [zones, setZones] = useState([]);
-  const [timeMode, setTimeMode] = useState(() => {
-    const h = new Date().getHours();
-    return h >= 19 || h < 6 ? 'night' : 'day';
-  });
+  const [timeMode, setTimeMode] = useState(() => (isNightHourIst() ? 'night' : 'day'));
   const [queryText, setQueryText] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [destination, setDestination] = useState(PRESET_DESTINATIONS[0]);
@@ -32,8 +30,10 @@ export default function SafeRoutePage({ activeLocation }) {
   const layerGroupRef = useRef(null);
 
   useEffect(() => {
-    listDangerZones().then(setZones);
-  }, []);
+    const reload = () => listDangerZones({ forceTimeMode: timeMode }).then(setZones);
+    reload();
+    return subscribeDangerZones(reload);
+  }, [timeMode]);
 
   // Init Leaflet map once
   useEffect(() => {
@@ -69,10 +69,10 @@ export default function SafeRoutePage({ activeLocation }) {
   };
 
   useEffect(() => {
-    if (zones.length && destination) {
+    if (destination) {
       computeRoutes(destination, timeMode);
     }
-  }, [zones.length, destination?.lat, destination?.lng, timeMode]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [zones, destination?.lat, destination?.lng, timeMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Draw danger zones, shortest route, and safest route on map
   useEffect(() => {
@@ -170,9 +170,9 @@ export default function SafeRoutePage({ activeLocation }) {
             <p className="muted" style={{ marginTop: 2 }}>{t('route.subtitle')}</p>
           </div>
         </div>
-        <span className="tag tag--demo">
-          {routeResult?.allSimulated ? 'SIMULATED' : 'OSRM'}
-        </span>
+        {routeResult?.allSimulated && (
+          <span className="tag tag--demo">{t('route.demoRouteBadge')}</span>
+        )}
       </div>
 
       {/* Destination Search & Presets */}

@@ -1,15 +1,34 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { getRiskLevel, getZoneRiskValue, SAMPLE_DANGER_ZONES } from '../services/dangerZonesData';
+import { listDangerZones, subscribeDangerZones } from '../services/db';
+import { getRiskLevel, getZoneRiskValue } from '../services/dangerZonesData';
+import { isNightHourIst } from '../services/riskEngine';
 
 /**
  * Compact interactive map preview rendered on the Home screen.
- * Shows user location and nearby sample demo danger zones; tap card to open full map.
+ * Uses the live client-side riskEngine zones (mirrors riskScoreUpdater.js).
  */
 export default function MiniMapPreview({ location, onOpenFullMap }) {
   const ref = useRef(null);
   const mapRef = useRef(null);
+  const layerRef = useRef(null);
+  const [zones, setZones] = useState([]);
+
+  useEffect(() => {
+    let active = true;
+    const load = () => {
+      listDangerZones().then((list) => {
+        if (active) setZones(list);
+      });
+    };
+    load();
+    const unsub = subscribeDangerZones(load);
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
 
   useEffect(() => {
     if (!ref.current || mapRef.current) return undefined;
@@ -31,17 +50,33 @@ export default function MiniMapPreview({ location, onOpenFullMap }) {
       maxZoom: 16,
     }).addTo(map);
 
-    const isNight = new Date().getHours() >= 19 || new Date().getHours() < 6;
-    SAMPLE_DANGER_ZONES.slice(0, 6).forEach((z) => {
-      const level = getRiskLevel(getZoneRiskValue(z, isNight ? 'night' : 'day'));
+    layerRef.current = L.layerGroup().addTo(map);
+    mapRef.current = map;
+    return () => {
+      map.remove();
+      mapRef.current = null;
+      layerRef.current = null;
+    };
+  }, [location?.lat, location?.lng]);
+
+  useEffect(() => {
+    const group = layerRef.current;
+    if (!group) return;
+    group.clearLayers();
+    const mode = isNightHourIst() ? 'night' : 'day';
+    const lat = location?.lat ?? 12.9716;
+    const lng = location?.lng ?? 77.5946;
+
+    zones.slice(0, 12).forEach((z) => {
+      const level = getRiskLevel(getZoneRiskValue(z, mode));
       const color = level === 'high' ? '#e11d48' : level === 'medium' ? '#f59e0b' : '#14b8a6';
       L.circle([z.lat, z.lng], {
-        radius: 520,
+        radius: Math.max(320, z.radiusMeters || 450),
         color,
         weight: 1,
         fillColor: color,
-        fillOpacity: 0.25,
-      }).addTo(map);
+        fillOpacity: mode === 'night' ? 0.3 : 0.2,
+      }).addTo(group);
     });
 
     L.circleMarker([lat, lng], {
@@ -50,14 +85,8 @@ export default function MiniMapPreview({ location, onOpenFullMap }) {
       weight: 3,
       fillColor: '#6d28d9',
       fillOpacity: 1,
-    }).addTo(map);
-
-    mapRef.current = map;
-    return () => {
-      map.remove();
-      mapRef.current = null;
-    };
-  }, [location?.lat, location?.lng]);
+    }).addTo(group);
+  }, [zones, location?.lat, location?.lng]);
 
   return (
     <div

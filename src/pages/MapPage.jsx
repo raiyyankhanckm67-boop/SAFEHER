@@ -1,31 +1,34 @@
 import { useEffect, useState } from 'react';
 import { AlertTriangle, Crosshair, MapPin, Moon, Sun } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
-import { listDangerZones } from '../services/db';
+import { listDangerZones, subscribeDangerZones } from '../services/db';
 import { getRiskLevel, getZoneRiskValue, DEMO_MAP_CENTER } from '../services/dangerZonesData';
 import { getCurrentLocation } from '../services/locationService';
+import { isNightHourIst } from '../services/riskEngine';
 import DangerMap from '../components/DangerMap';
 import DemoBadge from '../components/DemoBadge';
 
 export default function MapPage({ activeLocation }) {
   const { t } = useLanguage();
   const [zones, setZones] = useState([]);
-  const [timeMode, setTimeMode] = useState(() => {
-    const hour = new Date().getHours();
-    return hour >= 19 || hour < 6 ? 'night' : 'day';
-  });
+  const [timeMode, setTimeMode] = useState(() => (isNightHourIst() ? 'night' : 'day'));
   const [mapLocation, setMapLocation] = useState(activeLocation || DEMO_MAP_CENTER);
   const [locating, setLocating] = useState(false);
 
   useEffect(() => {
     let active = true;
-    listDangerZones().then((data) => {
-      if (active) setZones(data);
-    });
+    const reload = () => {
+      listDangerZones({ forceTimeMode: timeMode }).then((data) => {
+        if (active) setZones(data);
+      });
+    };
+    reload();
+    const unsub = subscribeDangerZones(reload);
     return () => {
       active = false;
+      unsub();
     };
-  }, []);
+  }, [timeMode]);
 
   useEffect(() => {
     if (activeLocation) {

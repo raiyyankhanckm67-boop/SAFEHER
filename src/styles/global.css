@@ -1152,7 +1152,7 @@ h3 {
   border-top: 1px solid var(--border);
   box-shadow: 0 -6px 22px rgba(46, 16, 101, 0.08);
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   z-index: 40;
 }
 
@@ -1164,10 +1164,10 @@ h3 {
   gap: 3px;
   border-radius: 13px;
   color: var(--ink-muted);
-  font-size: 0.64rem;
+  font-size: 0.7rem;
   font-weight: 650;
   min-height: 52px;
-  padding: 0 2px;
+  padding: 0 4px;
   transition: color 0.15s ease, background-color 0.15s ease;
   white-space: nowrap;
 }

@@ -106,7 +106,7 @@ function buildSimulatedRoute(start, end, via = null) {
 async function fetchOsrmRoutes(coordsList) {
   const coordStr = coordsList.map((p) => `${p.lng},${p.lat}`).join(';');
   const url = `https://router.project-osrm.org/route/v1/foot/${coordStr}?alternatives=true&overview=full&geometries=geojson`;
-  const resp = await fetch(url, { signal: AbortSignal.timeout(7000) });
+  const resp = await fetch(url, { signal: AbortSignal.timeout(3500) });
   if (!resp.ok) throw new Error(`OSRM HTTP ${resp.status}`);
   const data = await resp.json();
   if (data.code !== 'Ok' || !Array.isArray(data.routes) || !data.routes.length) {

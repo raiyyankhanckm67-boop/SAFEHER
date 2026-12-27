@@ -16,7 +16,7 @@ export default function AppShell({ activeTab, onChangeTab, isOnline, sosActive, 
           <img src="/icons/icon-192.png" alt="SafeHer" className="brand-mark" />
           <div style={{ minWidth: 0 }}>
             <div className="brand-name">{t('app.name')}</div>
-            <div className="brand-subtitle">{t('app.phase')}</div>
+            <div className="brand-subtitle">{t('app.tagline')}</div>
           </div>
         </div>
 
@@ -31,11 +31,9 @@ export default function AppShell({ activeTab, onChangeTab, isOnline, sosActive, 
               <WifiOff size={12} />
               {t('app.offlineMode')}
             </span>
-          ) : isFirebaseConfigured ? (
-            <span className="status-chip status-chip--live">{t('app.firebaseMode')}</span>
-          ) : (
+          ) : !isFirebaseConfigured ? (
             <span className="status-chip status-chip--demo">{t('app.demoMode')}</span>
-          )}
+          ) : null}
 
           <button
             id="theme-toggle-header-btn"

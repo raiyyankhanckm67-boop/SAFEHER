@@ -79,7 +79,7 @@ export function useSOS({ uid, profile, contacts, language, voiceSettings, shareM
       await refreshQueue();
       await refreshEvents();
       if (syncedCount > 0) {
-        setQueuedNotice(`Synced ${syncedCount} queued offline SOS event${syncedCount > 1 ? 's' : ''}.`);
+        setQueuedNotice(`Sent ${syncedCount} saved SOS alert${syncedCount > 1 ? 's' : ''}.`);
         setTimeout(() => setQueuedNotice(''), 6000);
       }
     } finally {
@@ -115,7 +115,7 @@ export function useSOS({ uid, profile, contacts, language, voiceSettings, shareM
     };
   }, [uid, refreshEvents, refreshQueue]);
 
-  // Auto-replay IndexedDB offline SOS queue when internet returns
+  // Auto-replay offline SOS queue when internet returns
   useEffect(() => {
     const handleOnline = () => {
       syncOfflineQueue();
@@ -231,7 +231,7 @@ export function useSOS({ uid, profile, contacts, language, voiceSettings, shareM
         await enqueueOfflineSos(sosPayload);
         await refreshQueue();
         setPhase('idle');
-        setQueuedNotice('No internet — SOS saved to IndexedDB Offline Queue. Will auto-send when back online.');
+        setQueuedNotice('No internet — SOS saved. It will send automatically when you are back online.');
         if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
         return;
       }
@@ -244,11 +244,11 @@ export function useSOS({ uid, profile, contacts, language, voiceSettings, shareM
         speakText(getActiveCue(voiceSettings?.voiceLanguage || 'en-IN'), voiceSettings);
         await refreshEvents();
       } catch {
-        // Network write failure -> durably queue offline in IndexedDB
+        // Network write failure -> save safely and replay when back online
         await enqueueOfflineSos(sosPayload);
         await refreshQueue();
         setPhase('idle');
-        setQueuedNotice('Network error — SOS safely queued in IndexedDB and will auto-send when reconnected.');
+        setQueuedNotice('No internet — SOS saved. It will send automatically when you are back online.');
       }
     },
     [uid, profile, liveLocation, contacts, language, shareMedicalInSos, voiceSettings, refreshEvents, refreshQueue]

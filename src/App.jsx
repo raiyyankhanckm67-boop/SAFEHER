@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { LogOut, Moon, Shield, Sun } from 'lucide-react';
 import { LanguageProvider, useLanguage } from './i18n/LanguageContext';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { SettingsProvider, useSettings } from './contexts/SettingsContext';
@@ -28,7 +29,7 @@ import ProfilePage from './pages/ProfilePage';
 import SettingsPage from './pages/SettingsPage';
 import AcknowledgePage from './pages/AcknowledgePage';
 
-const VALID_TABS = [
+const USER_TABS = [
   'home',
   'map',
   'route',
@@ -36,7 +37,6 @@ const VALID_TABS = [
   'report',
   'contacts',
   'history',
-  'admin',
   'profile',
   'settings',
 ];
@@ -52,9 +52,60 @@ function readAckParamsFromUrl() {
   };
 }
 
+function AdminWorkspace({ onOpenAck, onSignOut }) {
+  const { t } = useLanguage();
+  const { theme, toggleTheme } = useSettings();
+
+  return (
+    <div className="app-shell">
+      <header className="app-header">
+        <div className="brand-row">
+          <span
+            className="brand-mark"
+            style={{
+              background: 'var(--grad-coral)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Shield size={19} color="#fff" />
+          </span>
+          <div>
+            <div className="brand-name">{t('app.name')}</div>
+            <div className="brand-subtitle">{t('admin.title')}</div>
+          </div>
+        </div>
+        <div className="header-actions">
+          <button
+            type="button"
+            className="header-icon-btn"
+            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            onClick={toggleTheme}
+          >
+            {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
+          </button>
+          <button
+            id="admin-signout-btn"
+            type="button"
+            className="header-icon-btn"
+            aria-label={t('auth.signOut')}
+            onClick={onSignOut}
+          >
+            <LogOut size={17} />
+          </button>
+        </div>
+      </header>
+      <main className="app-main" style={{ paddingBottom: 28 }}>
+        <AdminPage onOpenAck={onOpenAck} />
+      </main>
+    </div>
+  );
+}
+
 function SafeHerWorkspace() {
   const { t } = useLanguage();
-  const { authUser, profile, loading, saveProfile, signOut } = useAuth();
+  const { authUser, profile, isAdmin, loading, saveProfile, signOut } = useAuth();
   const { language, voiceSettings, shareMedicalInSos, updateVoiceSettings } = useSettings();
   const install = useInstallPrompt();
 
@@ -63,13 +114,17 @@ function SafeHerWorkspace() {
   const [activeTab, setActiveTab] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     const tab = params.get('tab');
-    return VALID_TABS.includes(tab) ? tab : 'home';
+    return USER_TABS.includes(tab) ? tab : 'home';
   });
 
   const [isOnline, setIsOnline] = useState(
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
   const [contacts, setContacts] = useState([]);
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, [activeTab]);
 
   useEffect(() => {
     const goOnline = () => setIsOnline(true);
@@ -83,20 +138,20 @@ function SafeHerWorkspace() {
   }, []);
 
   const refreshContacts = useCallback(async () => {
-    if (!authUser?.uid) {
+    if (!authUser?.uid || isAdmin) {
       setContacts([]);
       return;
     }
     const items = await listContacts(authUser.uid);
     setContacts(items);
-  }, [authUser?.uid]);
+  }, [authUser?.uid, isAdmin]);
 
   useEffect(() => {
     refreshContacts();
   }, [refreshContacts]);
 
   const sos = useSOS({
-    uid: authUser?.uid,
+    uid: !isAdmin ? authUser?.uid : null,
     profile,
     contacts,
     language,
@@ -105,7 +160,7 @@ function SafeHerWorkspace() {
   });
 
   const voice = useVoiceSOS({
-    enabled: Boolean(authUser?.uid && voiceSettings.voiceSosEnabled && sos.phase === 'idle' && !ackView),
+    enabled: Boolean(authUser?.uid && !isAdmin && voiceSettings.voiceSosEnabled && sos.phase === 'idle' && !ackView),
     voiceLanguage: voiceSettings.voiceLanguage,
     keywords: voiceSettings.voiceKeywords,
     onTrigger: () => {
@@ -153,6 +208,11 @@ function SafeHerWorkspace() {
     return <AuthPage />;
   }
 
+  // Dedicated Admin-only experience — normal users never see admin screens
+  if (isAdmin) {
+    return <AdminWorkspace onOpenAck={handleOpenAck} onSignOut={signOut} />;
+  }
+
   return (
     <>
       <AppShell
@@ -189,7 +249,7 @@ function SafeHerWorkspace() {
           <ReportPage
             uid={authUser.uid}
             activeLocation={sos.liveLocation}
-            onOpenAdmin={() => setActiveTab('admin')}
+            onDone={() => setActiveTab('home')}
           />
         )}
 
@@ -218,8 +278,6 @@ function SafeHerWorkspace() {
         {activeTab === 'history' && (
           <HistoryPage events={sos.recentEvents} onStartSos={() => setActiveTab('home')} />
         )}
-
-        {activeTab === 'admin' && <AdminPage onOpenAck={handleOpenAck} />}
 
         {activeTab === 'profile' && (
           <ProfilePage profile={profile} onSave={saveProfile} />
