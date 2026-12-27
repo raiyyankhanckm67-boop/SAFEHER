@@ -1,0 +1,421 @@
+rules_version = '2';
+
+// ============================================================================
+// SafeHer Phase 1 — Cloud Firestore Security Rules (Prototype)
+// ============================================================================
+//
+// Assumed Data Model
+// ============================================================================
+//
+// Collection: users
+// Document ID: {userId} (must equal request.auth.uid)
+// Access: Owner-only get/create/update/delete. Collection list denied.
+// Fields:
+//   - uid: string (required, immutable, must equal userId / request.auth.uid)
+//   - displayName: string (optional, 0..100 chars)
+//   - email: string (optional, 0..254 chars; empty string or valid email)
+//   - phoneNumber: string (optional, 0..25 chars)
+//   - medicalInfo: map (optional, strict key allowlist)
+//       - bloodGroup: string (optional, 0..15 chars)
+//       - allergies: string (optional, 0..500 chars)
+//       - conditions: string (optional, 0..500 chars)
+//       - medications: string (optional, 0..500 chars)
+//       - emergencyNote: string (optional, 0..1000 chars)
+//       - city: string (optional, 0..100 chars)
+//   - preferences: map (optional, strict key allowlist)
+//       - language: string enum ['en', 'hi', 'kn'] (optional)
+//       - voiceLanguage: string enum ['en-IN', 'en-US', 'hi-IN', 'kn-IN'] (optional)
+//       - voiceGender: string enum ['female', 'male', 'any'] (optional)
+//       - voiceSosEnabled: bool (optional)
+//       - voiceKeywords: list of strings (optional, max 15 items, each 1..80 chars)
+//   - createdAt: timestamp (required, immutable)
+//   - updatedAt: timestamp (required)
+//
+// Collection: contacts
+// Document ID: {contactId} (auto-generated or client-assigned)
+// Access: Owner-only read (get & owner-filtered list), create, update, delete.
+// Fields:
+//   - userId: string (required, immutable, must equal request.auth.uid)
+//   - name: string (required, 1..100 chars)
+//   - phone: string (required, 5..25 chars)
+//   - relationship: string (optional, 0..60 chars)
+//   - priority: int (required, 1..20)
+//   - note: string (optional, 0..200 chars)
+//   - createdAt: timestamp (required, immutable)
+//   - updatedAt: timestamp (required)
+//
+// Collection: sos_events
+// Document ID: {eventId} (auto-generated or client-assigned)
+// Access: Owner-only read (get & owner-filtered list), create, update.
+//         Delete is denied to preserve the emergency audit trail.
+// Fields:
+//   - userId: string (required, immutable, must equal request.auth.uid)
+//   - status: string enum ['active', 'resolved', 'cancelled'] (required;
+//       must be 'active' on create; only 'active' -> 'active'|'resolved'|'cancelled'
+//       transitions allowed on update — closed events cannot be reopened)
+//   - triggerSource: string enum ['button', 'voice'] (required, immutable)
+//   - alertsSent: bool (required, immutable; must be false on create in Phase 1)
+//   - language: string enum ['en', 'hi', 'kn'] (required, immutable)
+//   - mode: string enum ['firebase', 'demo_local'] (required, immutable)
+//   - initialLocation: map (required, immutable) — see isValidLocation()
+//   - lastLocation: map (required) — see isValidLocation()
+//   - locationTrail: list of maps (required, max 200 items)
+//   - contactsSnapshot: list of maps (required, max 20 items)
+//   - startedAt: timestamp (required, immutable)
+//   - updatedAt: timestamp (required)
+//   - endedAt: null when status == 'active'; timestamp when 'resolved'|'cancelled'
+//
+// Collection: danger_zones
+// Document ID: {zoneId}
+// Access: Public read (non-PII demo/safety risk layer). All client writes denied.
+//
+// Phase 2 Extension Notes:
+// - Move `alertsSent`, notification delivery receipts, escalation tier, and
+//   dispatch timestamps to server-side Cloud Functions via the Firebase Admin SDK
+//   (which bypasses Security Rules). Keep `alertsSent` immutable for clients.
+// - Consider tightening timestamp checks to require `request.time` (with
+//   serverTimestamp()) once offline queue reconciliation is added.
+// - Consider introducing custom auth claims (`role: 'admin' | 'responder'`)
+//   for authorized responder views or danger_zones management dashboards.
+// ============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ========================================================================
+    // Shared Helper Functions
+    // ========================================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalMapString(mapData, key, minLen, maxLen) {
+      return !(key in mapData) || isValidString(mapData[key], minLen, maxLen);
+    }
+
+    function isValidList(list, maxSize) {
+      return list is list && list.size() <= maxSize;
+    }
+
+    // Validate one element of voiceKeywords without exceeding CEL limits.
+    function isValidKeywordAt(list, idx) {
+      return list.size() <= idx || isValidString(list[idx], 1, 80);
+    }
+
+    function isValidVoiceKeywords(list) {
+      return isValidList(list, 15) &&
+        isValidKeywordAt(list, 0) &&
+        isValidKeywordAt(list, 1) &&
+        isValidKeywordAt(list, 2) &&
+        isValidKeywordAt(list, 3) &&
+        isValidKeywordAt(list, 4) &&
+        isValidKeywordAt(list, 5) &&
+        isValidKeywordAt(list, 6) &&
+        isValidKeywordAt(list, 7) &&
+        isValidKeywordAt(list, 8) &&
+        isValidKeywordAt(list, 9) &&
+        isValidKeywordAt(list, 10) &&
+        isValidKeywordAt(list, 11) &&
+        isValidKeywordAt(list, 12) &&
+        isValidKeywordAt(list, 13) &&
+        isValidKeywordAt(list, 14);
+    }
+
+    // ========================================================================
+    // Domain Validators (invoked in BOTH create and update rules)
+    // ========================================================================
+
+    function isValidMedicalInfo(info) {
+      return info is map &&
+        hasOnlyAllowedFields(info, [
+          'bloodGroup',
+          'allergies',
+          'conditions',
+          'medications',
+          'emergencyNote',
+          'city'
+        ]) &&
+        isValidOptionalMapString(info, 'bloodGroup', 0, 15) &&
+        isValidOptionalMapString(info, 'allergies', 0, 500) &&
+        isValidOptionalMapString(info, 'conditions', 0, 500) &&
+        isValidOptionalMapString(info, 'medications', 0, 500) &&
+        isValidOptionalMapString(info, 'emergencyNote', 0, 1000) &&
+        isValidOptionalMapString(info, 'city', 0, 100);
+    }
+
+    function isValidPreferences(prefs) {
+      return prefs is map &&
+        hasOnlyAllowedFields(prefs, [
+          'language',
+          'voiceLanguage',
+          'voiceGender',
+          'voiceSosEnabled',
+          'voiceKeywords'
+        ]) &&
+        (!('language' in prefs) || prefs.language in ['en', 'hi', 'kn']) &&
+        (!('voiceLanguage' in prefs) || prefs.voiceLanguage in ['en-IN', 'en-US', 'hi-IN', 'kn-IN']) &&
+        (!('voiceGender' in prefs) || prefs.voiceGender in ['female', 'male', 'any']) &&
+        (!('voiceSosEnabled' in prefs) || prefs.voiceSosEnabled is bool) &&
+        (!('voiceKeywords' in prefs) || isValidVoiceKeywords(prefs.voiceKeywords));
+    }
+
+    function isValidUser(data, userId) {
+      return hasOnlyAllowedFields(data, [
+          'uid',
+          'displayName',
+          'email',
+          'phoneNumber',
+          'medicalInfo',
+          'preferences',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        hasRequiredFields(data, ['uid', 'createdAt', 'updatedAt']) &&
+        data.uid is string &&
+        data.uid == userId &&
+        isValidOptionalMapString(data, 'displayName', 0, 100) &&
+        (!('email' in data) ||
+          (data.email is string &&
+           data.email.size() <= 254 &&
+           (data.email.size() == 0 || isValidEmail(data.email)))) &&
+        isValidOptionalMapString(data, 'phoneNumber', 0, 25) &&
+        (!('medicalInfo' in data) || isValidMedicalInfo(data.medicalInfo)) &&
+        (!('preferences' in data) || isValidPreferences(data.preferences)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidContact(data) {
+      return hasOnlyAllowedFields(data, [
+          'userId',
+          'name',
+          'phone',
+          'relationship',
+          'priority',
+          'note',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'userId',
+          'name',
+          'phone',
+          'priority',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.userId is string &&
+        data.userId == request.auth.uid &&
+        isValidString(data.name, 1, 100) &&
+        isValidString(data.phone, 5, 25) &&
+        isValidOptionalMapString(data, 'relationship', 0, 60) &&
+        data.priority is int &&
+        data.priority >= 1 &&
+        data.priority <= 20 &&
+        isValidOptionalMapString(data, 'note', 0, 200) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLocation(loc) {
+      return loc is map &&
+        hasOnlyAllowedFields(loc, [
+          'lat',
+          'lng',
+          'accuracy',
+          'timestamp',
+          'isDemoFallback'
+        ]) &&
+        hasRequiredFields(loc, ['lat', 'lng']) &&
+        loc.lat is number &&
+        loc.lat >= -90 &&
+        loc.lat <= 90 &&
+        loc.lng is number &&
+        loc.lng >= -180 &&
+        loc.lng <= 180 &&
+        (!('accuracy' in loc) ||
+          loc.accuracy == null ||
+          (loc.accuracy is number && loc.accuracy >= 0)) &&
+        (!('timestamp' in loc) ||
+          loc.timestamp is timestamp ||
+          (loc.timestamp is number && loc.timestamp >= 0) ||
+          (loc.timestamp is string && loc.timestamp.size() <= 40)) &&
+        (!('isDemoFallback' in loc) || loc.isDemoFallback is bool);
+    }
+
+    function isValidSosEvent(data) {
+      return hasOnlyAllowedFields(data, [
+          'userId',
+          'status',
+          'triggerSource',
+          'alertsSent',
+          'language',
+          'mode',
+          'initialLocation',
+          'lastLocation',
+          'locationTrail',
+          'contactsSnapshot',
+          'startedAt',
+          'updatedAt',
+          'endedAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'userId',
+          'status',
+          'triggerSource',
+          'alertsSent',
+          'language',
+          'mode',
+          'initialLocation',
+          'lastLocation',
+          'locationTrail',
+          'contactsSnapshot',
+          'startedAt',
+          'updatedAt',
+          'endedAt'
+        ]) &&
+        data.userId is string &&
+        data.userId == request.auth.uid &&
+        data.status in ['active', 'resolved', 'cancelled'] &&
+        data.triggerSource in ['button', 'voice'] &&
+        data.alertsSent is bool &&
+        data.language in ['en', 'hi', 'kn'] &&
+        data.mode in ['firebase', 'demo_local'] &&
+        isValidLocation(data.initialLocation) &&
+        isValidLocation(data.lastLocation) &&
+        isValidList(data.locationTrail, 200) &&
+        (data.locationTrail.size() == 0 ||
+          (data.locationTrail[0] is map &&
+           data.locationTrail[data.locationTrail.size() - 1] is map)) &&
+        isValidList(data.contactsSnapshot, 20) &&
+        (data.contactsSnapshot.size() == 0 ||
+          (data.contactsSnapshot[0] is map &&
+           data.contactsSnapshot[data.contactsSnapshot.size() - 1] is map)) &&
+        data.startedAt is timestamp &&
+        data.updatedAt is timestamp &&
+        ((data.status == 'active' && data.endedAt == null) ||
+         (data.status in ['resolved', 'cancelled'] && data.endedAt is timestamp));
+    }
+
+    function isValidSosStatusTransition(prevStatus, nextStatus) {
+      return prevStatus == 'active' &&
+        nextStatus in ['active', 'resolved', 'cancelled'];
+    }
+
+    // ========================================================================
+    // Collection Rules
+    // ========================================================================
+
+    // 1. User profiles — strictly owner-only; contains PII & medical info.
+    //    No `list` allowed to prevent user enumeration. No role/admin fields allowed.
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidUser(request.resource.data, userId);
+
+      allow update: if isOwner(userId) &&
+                       areImmutableFieldsUnchanged(['uid', 'createdAt']) &&
+                       isValidUser(request.resource.data, userId);
+
+      allow delete: if isOwner(userId);
+    }
+
+    // 2. Trusted emergency contacts — strictly owner-only via userId field.
+    //    List queries MUST include `.where('userId', '==', auth.uid)`.
+    match /contacts/{contactId} {
+      allow read: if isAuthenticated() &&
+                     resource.data.userId == request.auth.uid;
+
+      allow create: if isAuthenticated() &&
+                       request.resource.data.userId == request.auth.uid &&
+                       isValidContact(request.resource.data);
+
+      allow update: if isAuthenticated() &&
+                       resource.data.userId == request.auth.uid &&
+                       request.resource.data.userId == request.auth.uid &&
+                       areImmutableFieldsUnchanged(['userId', 'createdAt']) &&
+                       isValidContact(request.resource.data);
+
+      allow delete: if isAuthenticated() &&
+                       resource.data.userId == request.auth.uid;
+    }
+
+    // 3. SOS emergency events — owner-only read/create/update; delete denied
+    //    to preserve the audit trail. Phase 1 enforces `alertsSent == false` on
+    //    create and immutable thereafter; Phase 2 Cloud Functions will update
+    //    `alertsSent` and escalation state via the Admin SDK.
+    match /sos_events/{eventId} {
+      allow read: if isAuthenticated() &&
+                     resource.data.userId == request.auth.uid;
+
+      allow create: if isAuthenticated() &&
+                       request.resource.data.userId == request.auth.uid &&
+                       request.resource.data.status == 'active' &&
+                       request.resource.data.alertsSent == false &&
+                       request.resource.data.endedAt == null &&
+                       isValidSosEvent(request.resource.data);
+
+      allow update: if isAuthenticated() &&
+                       resource.data.userId == request.auth.uid &&
+                       request.resource.data.userId == request.auth.uid &&
+                       areImmutableFieldsUnchanged([
+                         'userId',
+                         'triggerSource',
+                         'startedAt',
+                         'initialLocation',
+                         'alertsSent',
+                         'language',
+                         'mode'
+                       ]) &&
+                       isValidSosStatusTransition(
+                         resource.data.status,
+                         request.resource.data.status
+                       ) &&
+                       isValidSosEvent(request.resource.data);
+
+      // Preserve emergency audit trail; clients cannot delete SOS records.
+      allow delete: if false;
+    }
+
+    // 4. Danger zones — intentionally public non-PII demo/safety risk layer.
+    //    Populated via Admin SDK / seed script only; all client writes denied.
+    //    Phase 2: Admin dashboards should use Cloud Functions or admin claims.
+    match /danger_zones/{zoneId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // Catch-all default deny for every other collection and subcollection.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

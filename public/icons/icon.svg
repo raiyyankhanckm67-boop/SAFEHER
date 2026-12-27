@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="SafeHer">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#dc2626" />
+      <stop offset="100%" stop-color="#991b1b" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <path
+    d="M256 88 L392 140 V250 C392 336 334 398 256 428 C178 398 120 336 120 250 V140 Z"
+    fill="#ffffff"
+  />
+  <path
+    d="M256 144 L344 178 V248 C344 306 306 350 256 372 C206 350 168 306 168 248 V178 Z"
+    fill="#fef2f2"
+  />
+  <path
+    d="M256 206 C242 184 208 188 206 218 C204 246 234 268 256 290 C278 268 308 246 306 218 C304 188 270 184 256 206 Z"
+    fill="#b91c1c"
+  />
+  <circle cx="256" cy="316" r="10" fill="#b91c1c" />
+</svg>

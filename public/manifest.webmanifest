@@ -1,0 +1,49 @@
+{
+  "name": "SafeHer — Personal Safety Companion",
+  "short_name": "SafeHer",
+  "description": "Installable women safety PWA with SOS countdown, live GPS sharing, prioritized contacts, danger heatmap, and multilingual voice trigger.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#fbf9f8",
+  "theme_color": "#b91c1c",
+  "lang": "en",
+  "categories": ["safety", "lifestyle", "utilities"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Open SOS Home",
+      "short_name": "SOS",
+      "description": "Open the SafeHer SOS screen immediately",
+      "url": "/?tab=home",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Safety Map",
+      "short_name": "Map",
+      "description": "View the safety heatmap and current location",
+      "url": "/?tab=map",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    }
+  ]
+}

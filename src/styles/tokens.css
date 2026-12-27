@@ -1,0 +1,73 @@
+/* SafeHer Phase 1 Design Tokens — Calm, high-contrast, emergency-ready */
+:root {
+  /* Surfaces */
+  --bg: #fbf9f8;
+  --surface: #ffffff;
+  --surface-subtle: #f4f1ef;
+  --surface-muted: #ebe6e3;
+
+  /* Ink */
+  --ink: #18181b;
+  --ink-secondary: #57534e;
+  --ink-muted: #78716c;
+
+  /* Borders */
+  --border: #e7e2df;
+  --border-strong: #d6cfca;
+
+  /* Brand & Semantic */
+  --sos: #dc2626;
+  --sos-strong: #b91c1c;
+  --sos-deep: #991b1b;
+  --sos-soft: #fef2f2;
+  --sos-border: #fecaca;
+
+  --safe: #0f766e;
+  --safe-strong: #115e59;
+  --safe-soft: #f0fdfa;
+  --safe-border: #99f6e4;
+
+  --amber: #b45309;
+  --amber-soft: #fffbeb;
+  --amber-border: #fde68a;
+
+  --info: #1d4ed8;
+  --info-soft: #eff6ff;
+  --info-border: #bfdbfe;
+
+  /* Night Risk Accent */
+  --night-bg: #1e293b;
+  --night-ink: #f8fafc;
+
+  /* Typography */
+  --font-sans: 'Inter', 'Noto Sans Devanagari', 'Noto Sans Kannada', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.375rem;
+  --text-2xl: 1.75rem;
+
+  /* Radii */
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-xl: 28px;
+  --radius-full: 9999px;
+
+  /* Elevation */
+  --shadow-sm: 0 1px 2px rgba(24, 24, 27, 0.05);
+  --shadow-md: 0 6px 20px rgba(24, 24, 27, 0.06);
+  --shadow-sos: 0 14px 36px rgba(185, 28, 28, 0.30);
+
+  /* Layout */
+  --shell-max-width: 520px;
+  --header-height: 60px;
+  --nav-height: 70px;
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-top: env(safe-area-inset-top, 0px);
+
+  /* Touch targets */
+  --touch-min: 48px;
+  --touch-lg: 56px;
+}
