@@ -148,6 +148,7 @@ def render_icon(size, maskable=False):
 
 
 for fname, sz, mask in [
+    ("apple-touch-icon.png", 180, True),
     ("icon-192.png", 192, False),
     ("icon-512.png", 512, False),
     ("icon-maskable-512.png", 512, True),

@@ -1,5 +1,5 @@
-/* SafeHer Service Worker — Phase 1 Offline App Shell */
-const CACHE_VERSION = 'safeher-v1';
+/* SafeHer Service Worker — Offline App Shell (v2) */
+const CACHE_VERSION = 'safeher-v2';
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 
@@ -9,6 +9,7 @@ const APP_SHELL_FILES = [
   '/offline.html',
   '/manifest.webmanifest',
   '/icons/icon.svg',
+  '/icons/apple-touch-icon.png',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   '/icons/icon-maskable-512.png',
@@ -46,19 +47,21 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Never cache Firebase API calls or browser extensions
-  if (
-    url.protocol !== 'http:' &&
-    url.protocol !== 'https:'
-  ) {
+  // Never cache non-HTTP(S) schemes
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     return;
   }
 
+  // Never cache live Firebase, Cloud Functions, Storage, OSRM, or Nominatim API calls
   if (
     url.hostname.includes('firestore.googleapis.com') ||
+    url.hostname.includes('firebasestorage.googleapis.com') ||
     url.hostname.includes('identitytoolkit.googleapis.com') ||
     url.hostname.includes('securetoken.googleapis.com') ||
-    url.hostname.includes('firebaseio.com')
+    url.hostname.includes('firebaseio.com') ||
+    url.hostname.includes('cloudfunctions.net') ||
+    url.hostname.includes('router.project-osrm.org') ||
+    url.hostname.includes('nominatim.openstreetmap.org')
   ) {
     return;
   }
