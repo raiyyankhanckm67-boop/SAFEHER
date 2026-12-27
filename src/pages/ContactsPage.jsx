@@ -81,20 +81,25 @@ export default function ContactsPage({ contacts, onAdd, onUpdate, onDelete, onRe
 
   return (
     <div className="page-section">
-      <div className="section-header">
-        <div>
-          <h1>{t('contacts.title')}</h1>
-          <p className="muted" style={{ marginTop: 2 }}>{t('contacts.subtitle')}</p>
+      <div className="screen-header">
+        <div className="screen-title-group">
+          <span className="screen-icon-badge screen-icon-badge--coral">
+            <Users size={20} />
+          </span>
+          <div>
+            <h1>{t('contacts.title')}</h1>
+            <p className="muted" style={{ marginTop: 2 }}>{t('contacts.subtitle')}</p>
+          </div>
         </div>
         {!formOpen && (
           <button
             id="add-contact-btn"
             type="button"
             className="btn btn--sos"
-            style={{ minHeight: 42, padding: '0 13px', fontSize: '0.85rem', whiteSpace: 'nowrap', flexShrink: 0 }}
+            style={{ minHeight: 40, padding: '0 12px', fontSize: '0.82rem', whiteSpace: 'nowrap', flexShrink: 0 }}
             onClick={openAdd}
           >
-            <Plus size={17} />
+            <Plus size={16} />
             {t('contacts.addBtn')}
           </button>
         )}

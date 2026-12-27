@@ -1,43 +1,79 @@
-/* SafeHer Phase 1 Design Tokens — Calm, high-contrast, emergency-ready */
+/* SafeHer Phase 2 Design Tokens
+ * Rich Deep Plum / Purple base + Coral-Pink SOS accent
+ * Full Light & Dark mode support, calm visual depth, high emergency contrast.
+ */
 :root {
-  /* Surfaces */
-  --bg: #fbf9f8;
-  --surface: #ffffff;
-  --surface-subtle: #f4f1ef;
-  --surface-muted: #ebe6e3;
+  color-scheme: light;
+
+  /* Core Brand Palette — Plum & Coral */
+  --plum-950: #1e0b3a;
+  --plum-900: #2e1065;
+  --plum-800: #4c1d95;
+  --plum-700: #5b21b6;
+  --plum-600: #6d28d9;
+  --plum-500: #8b5cf6;
+  --plum-200: #ddd6fe;
+  --plum-100: #ede9fe;
+  --plum-50: #f6f2ff;
+
+  --coral-600: #e11d48;
+  --coral-500: #ff4d6d;
+  --coral-400: #ff758f;
+  --coral-100: #ffe4eb;
+  --coral-50: #fff1f5;
+
+  /* Light Surfaces — Soft Lavender-Plum tinted (never plain flat white/grey) */
+  --bg: #f4effc;
+  --bg-gradient:
+    radial-gradient(ellipse 90% 45% at 15% -5%, rgba(139, 92, 246, 0.22) 0%, transparent 60%),
+    radial-gradient(ellipse 75% 40% at 95% 5%, rgba(255, 77, 109, 0.16) 0%, transparent 55%),
+    linear-gradient(180deg, #f6f1fc 0%, #efe7f9 100%);
+  --surface: rgba(255, 255, 255, 0.94);
+  --surface-solid: #ffffff;
+  --surface-subtle: #ede6f7;
+  --surface-muted: #e3d9f3;
+  --header-bg: rgba(46, 16, 101, 0.95);
+  --header-ink: #ffffff;
+  --nav-bg: rgba(255, 255, 255, 0.96);
 
   /* Ink */
-  --ink: #18181b;
-  --ink-secondary: #57534e;
-  --ink-muted: #78716c;
+  --ink: #22113a;
+  --ink-secondary: #584673;
+  --ink-muted: #786694;
 
   /* Borders */
-  --border: #e7e2df;
-  --border-strong: #d6cfca;
+  --border: rgba(76, 29, 149, 0.12);
+  --border-strong: rgba(76, 29, 149, 0.22);
 
-  /* Brand & Semantic */
-  --sos: #dc2626;
-  --sos-strong: #b91c1c;
-  --sos-deep: #991b1b;
-  --sos-soft: #fef2f2;
-  --sos-border: #fecaca;
+  /* Semantic */
+  --sos: #ff4d6d;
+  --sos-strong: #e11d48;
+  --sos-deep: #be123c;
+  --sos-soft: #fff1f5;
+  --sos-border: rgba(225, 29, 72, 0.28);
 
-  --safe: #0f766e;
-  --safe-strong: #115e59;
-  --safe-soft: #f0fdfa;
-  --safe-border: #99f6e4;
+  --safe: #0d9488;
+  --safe-strong: #0f766e;
+  --safe-soft: #e6fffa;
+  --safe-border: rgba(13, 148, 136, 0.30);
 
   --amber: #b45309;
-  --amber-soft: #fffbeb;
-  --amber-border: #fde68a;
+  --amber-soft: #fff7e6;
+  --amber-border: rgba(217, 119, 6, 0.34);
 
-  --info: #1d4ed8;
-  --info-soft: #eff6ff;
-  --info-border: #bfdbfe;
+  --info: #4338ca;
+  --info-soft: #eef2ff;
+  --info-border: rgba(79, 70, 229, 0.28);
+
+  /* Gradients */
+  --grad-plum: linear-gradient(135deg, #2e1065 0%, #5b21b6 62%, #7c3aed 100%);
+  --grad-plum-soft: linear-gradient(145deg, #f3ecff 0%, #ffeef3 100%);
+  --grad-coral: linear-gradient(145deg, #ff6b8b 0%, #ff4d6d 42%, #be123c 100%);
+  --grad-safe: linear-gradient(135deg, #14b8a6 0%, #0f766e 100%);
 
   /* Night Risk Accent */
-  --night-bg: #1e293b;
-  --night-ink: #f8fafc;
+  --night-bg: #1e0b3a;
+  --night-ink: #f5f0ff;
 
   /* Typography */
   --font-sans: 'Inter', 'Noto Sans Devanagari', 'Noto Sans Kannada', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
@@ -49,25 +85,74 @@
   --text-2xl: 1.75rem;
 
   /* Radii */
-  --radius-sm: 10px;
-  --radius-md: 14px;
-  --radius-lg: 20px;
+  --radius-sm: 12px;
+  --radius-md: 16px;
+  --radius-lg: 22px;
   --radius-xl: 28px;
   --radius-full: 9999px;
 
-  /* Elevation */
-  --shadow-sm: 0 1px 2px rgba(24, 24, 27, 0.05);
-  --shadow-md: 0 6px 20px rgba(24, 24, 27, 0.06);
-  --shadow-sos: 0 14px 36px rgba(185, 28, 28, 0.30);
+  /* Plum-tinted Elevation */
+  --shadow-sm: 0 4px 12px rgba(46, 16, 101, 0.06);
+  --shadow-md: 0 12px 30px rgba(46, 16, 101, 0.11);
+  --shadow-lg: 0 20px 44px rgba(46, 16, 101, 0.18);
+  --shadow-sos: 0 18px 42px rgba(225, 29, 72, 0.42);
 
   /* Layout */
   --shell-max-width: 520px;
-  --header-height: 60px;
-  --nav-height: 70px;
+  --header-height: 64px;
+  --nav-height: 74px;
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-top: env(safe-area-inset-top, 0px);
 
-  /* Touch targets */
+  /* Touch Targets */
   --touch-min: 48px;
   --touch-lg: 56px;
+}
+
+/* ==================== DARK MODE (Midnight Plum) ==================== */
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg: #130923;
+  --bg-gradient:
+    radial-gradient(ellipse 90% 45% at 20% -5%, rgba(124, 58, 237, 0.30) 0%, transparent 60%),
+    radial-gradient(ellipse 70% 35% at 95% 10%, rgba(255, 77, 109, 0.20) 0%, transparent 55%),
+    linear-gradient(180deg, #160a28 0%, #0f061d 100%);
+  --surface: rgba(33, 18, 56, 0.94);
+  --surface-solid: #211238;
+  --surface-subtle: #2b1847;
+  --surface-muted: #372059;
+  --header-bg: rgba(20, 9, 36, 0.95);
+  --header-ink: #f7f3ff;
+  --nav-bg: rgba(24, 12, 43, 0.97);
+
+  --ink: #f7f3ff;
+  --ink-secondary: #ccbfe6;
+  --ink-muted: #9e8ebe;
+
+  --border: rgba(196, 181, 253, 0.14);
+  --border-strong: rgba(196, 181, 253, 0.26);
+
+  --sos-soft: rgba(255, 77, 109, 0.14);
+  --sos-border: rgba(255, 117, 143, 0.36);
+
+  --safe: #2dd4bf;
+  --safe-strong: #14b8a6;
+  --safe-soft: rgba(20, 184, 166, 0.14);
+  --safe-border: rgba(45, 212, 191, 0.32);
+
+  --amber: #fbbf24;
+  --amber-soft: rgba(245, 158, 11, 0.14);
+  --amber-border: rgba(251, 191, 36, 0.34);
+
+  --info: #a5b4fc;
+  --info-soft: rgba(99, 102, 241, 0.16);
+  --info-border: rgba(165, 180, 252, 0.30);
+
+  --grad-plum-soft: linear-gradient(145deg, #2b1847 0%, #3a1842 100%);
+
+  --shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.28);
+  --shadow-md: 0 12px 30px rgba(0, 0, 0, 0.38);
+  --shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.50);
+  --shadow-sos: 0 18px 46px rgba(255, 77, 109, 0.36);
 }

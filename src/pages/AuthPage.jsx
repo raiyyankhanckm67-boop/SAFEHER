@@ -69,7 +69,7 @@ export default function AuthPage() {
     <div className="auth-screen">
       {/* Subtle language switcher — defaults to English, never forces Hindi */}
       <div className="row row--between">
-        <span className="status-chip status-chip--demo">
+        <span className={isFirebaseConfigured ? 'tag tag--safe' : 'tag tag--demo'}>
           {isFirebaseConfigured ? t('app.firebaseMode') : t('app.demoMode')}
         </span>
         <div className="row" style={{ gap: 6 }}>

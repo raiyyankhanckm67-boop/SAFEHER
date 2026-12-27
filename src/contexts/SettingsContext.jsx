@@ -4,6 +4,8 @@ import { DEFAULT_VOICE_KEYWORDS } from '../services/voiceService';
 import { useAuth } from './AuthContext';
 
 const VOICE_STORAGE_KEY = 'safeher_voice_settings';
+const THEME_STORAGE_KEY = 'safeher_theme';
+const SHARE_MED_STORAGE_KEY = 'safeher_share_medical_sos';
 const SettingsContext = createContext(null);
 
 function loadLocalVoiceSettings() {
@@ -21,11 +23,40 @@ function loadLocalVoiceSettings() {
   };
 }
 
+function loadLocalTheme() {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'dark' || saved === 'light') return saved;
+  } catch {
+    // Ignore
+  }
+  return 'light';
+}
+
+function loadLocalShareMedical() {
+  try {
+    const saved = localStorage.getItem(SHARE_MED_STORAGE_KEY);
+    if (saved === 'false') return false;
+  } catch {
+    // Ignore
+  }
+  return true;
+}
+
 export function SettingsProvider({ children }) {
   const { language, setLanguage } = useLanguage();
   const { profile, saveProfile } = useAuth();
 
   const [voiceSettings, setVoiceSettings] = useState(loadLocalVoiceSettings);
+  const [theme, setThemeState] = useState(loadLocalTheme);
+  const [shareMedicalInSos, setShareMedicalState] = useState(loadLocalShareMedical);
+
+  // Apply theme attribute to document root for instant dark/light switching
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', theme === 'dark' ? '#140924' : '#4c1d95');
+  }, [theme]);
 
   // Hydrate saved user preferences once profile loads
   useEffect(() => {
@@ -33,6 +64,22 @@ export function SettingsProvider({ children }) {
     if (!prefs) return;
     if (prefs.language && ['en', 'hi', 'kn'].includes(prefs.language)) {
       setLanguage(prefs.language);
+    }
+    if (prefs.theme === 'dark' || prefs.theme === 'light') {
+      setThemeState(prefs.theme);
+      try {
+        localStorage.setItem(THEME_STORAGE_KEY, prefs.theme);
+      } catch {
+        // Ignore
+      }
+    }
+    if (typeof prefs.shareMedicalInSos === 'boolean') {
+      setShareMedicalState(prefs.shareMedicalInSos);
+      try {
+        localStorage.setItem(SHARE_MED_STORAGE_KEY, String(prefs.shareMedicalInSos));
+      } catch {
+        // Ignore
+      }
     }
     if (prefs.voiceLanguage) {
       const next = {
@@ -54,31 +101,66 @@ export function SettingsProvider({ children }) {
   }, [profile?.uid]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const persistPreferences = useCallback(
-    async (nextLang, nextVoice) => {
+    async (overrides = {}) => {
       if (!profile?.uid) return;
+      const v = overrides.voiceSettings ?? voiceSettings;
       try {
         await saveProfile({
           preferences: {
-            language: nextLang,
-            voiceLanguage: nextVoice.voiceLanguage,
-            voiceGender: nextVoice.voiceGender,
-            voiceSosEnabled: nextVoice.voiceSosEnabled,
-            voiceKeywords: nextVoice.voiceKeywords,
+            language: overrides.language ?? language,
+            voiceLanguage: v.voiceLanguage,
+            voiceGender: v.voiceGender,
+            voiceSosEnabled: v.voiceSosEnabled,
+            voiceKeywords: v.voiceKeywords,
+            shareMedicalInSos: overrides.shareMedicalInSos ?? shareMedicalInSos,
+            theme: overrides.theme ?? theme,
           },
         });
       } catch (err) {
         console.error('Could not sync preferences:', err);
       }
     },
-    [profile?.uid, saveProfile]
+    [profile?.uid, saveProfile, language, voiceSettings, shareMedicalInSos, theme]
   );
 
   const changeAppLanguage = useCallback(
     async (langCode) => {
       setLanguage(langCode);
-      await persistPreferences(langCode, voiceSettings);
+      await persistPreferences({ language: langCode });
     },
-    [setLanguage, persistPreferences, voiceSettings]
+    [setLanguage, persistPreferences]
+  );
+
+  const setTheme = useCallback(
+    async (nextTheme) => {
+      const valid = nextTheme === 'dark' ? 'dark' : 'light';
+      setThemeState(valid);
+      try {
+        localStorage.setItem(THEME_STORAGE_KEY, valid);
+      } catch {
+        // Ignore
+      }
+      await persistPreferences({ theme: valid });
+    },
+    [persistPreferences]
+  );
+
+  const toggleTheme = useCallback(() => {
+    setTheme(theme === 'dark' ? 'light' : 'dark');
+  }, [theme, setTheme]);
+
+  const setShareMedicalInSos = useCallback(
+    async (allow) => {
+      const next = Boolean(allow);
+      setShareMedicalState(next);
+      try {
+        localStorage.setItem(SHARE_MED_STORAGE_KEY, String(next));
+      } catch {
+        // Ignore
+      }
+      await persistPreferences({ shareMedicalInSos: next });
+    },
+    [persistPreferences]
   );
 
   const updateVoiceSettings = useCallback(
@@ -101,19 +183,34 @@ export function SettingsProvider({ children }) {
       } catch {
         // Ignore
       }
-      await persistPreferences(language, next);
+      await persistPreferences({ voiceSettings: next });
     },
-    [voiceSettings, language, persistPreferences]
+    [voiceSettings, persistPreferences]
   );
 
   const value = useMemo(
     () => ({
       language,
+      theme,
+      shareMedicalInSos,
       voiceSettings,
       changeAppLanguage,
+      setTheme,
+      toggleTheme,
+      setShareMedicalInSos,
       updateVoiceSettings,
     }),
-    [language, voiceSettings, changeAppLanguage, updateVoiceSettings]
+    [
+      language,
+      theme,
+      shareMedicalInSos,
+      voiceSettings,
+      changeAppLanguage,
+      setTheme,
+      toggleTheme,
+      setShareMedicalInSos,
+      updateVoiceSettings,
+    ]
   );
 
   return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>;

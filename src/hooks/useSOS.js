@@ -2,9 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   appendSosLocation,
   createSosEvent,
+  escalateSosEvent,
   getActiveSosEvent,
   listSosEvents,
+  normalizeTimestampMs,
   resolveSosEvent,
+  subscribeSosEvent,
 } from '../services/db';
 import { distanceMeters, getCurrentLocation, watchLocation } from '../services/locationService';
 import { getActiveCue, getCountdownCue, speakText } from '../services/voiceService';
@@ -13,7 +16,7 @@ const COUNTDOWN_SECONDS = 5;
 const MIN_UPDATE_INTERVAL_MS = 5000;
 const MIN_MOVE_METERS = 10;
 
-export function useSOS({ uid, contacts, language, voiceSettings }) {
+export function useSOS({ uid, profile, contacts, language, voiceSettings, shareMedicalInSos }) {
   const [phase, setPhase] = useState('idle'); // 'idle' | 'countdown' | 'active'
   const [secondsLeft, setSecondsLeft] = useState(COUNTDOWN_SECONDS);
   const [triggerSource, setTriggerSource] = useState('button');
@@ -21,12 +24,14 @@ export function useSOS({ uid, contacts, language, voiceSettings }) {
   const [liveLocation, setLiveLocation] = useState(null);
   const [recentEvents, setRecentEvents] = useState([]);
   const [safeBanner, setSafeBanner] = useState(false);
+  const [escalationSecondsLeft, setEscalationSecondsLeft] = useState(null);
 
   const countdownTimerRef = useRef(null);
   const stopWatchRef = useRef(null);
   const lastWriteAtRef = useRef(0);
   const lastLoggedLocRef = useRef(null);
   const activeEventRef = useRef(null);
+  const escalatingRef = useRef(false);
 
   useEffect(() => {
     activeEventRef.current = activeEvent;
@@ -34,11 +39,11 @@ export function useSOS({ uid, contacts, language, voiceSettings }) {
 
   const refreshEvents = useCallback(async () => {
     if (!uid) return;
-    const list = await listSosEvents(uid, 6);
+    const list = await listSosEvents(uid, 30);
     setRecentEvents(list);
   }, [uid]);
 
-  // Restore any active SOS event on mount / sign-in
+  // Restore active SOS event & load history on sign-in
   useEffect(() => {
     let mounted = true;
     if (!uid) {
@@ -64,6 +69,50 @@ export function useSOS({ uid, contacts, language, voiceSettings }) {
     };
   }, [uid, refreshEvents]);
 
+  // Real-time subscription to the active SOS event (live acknowledgement & escalation updates)
+  useEffect(() => {
+    if (!activeEvent?.id || phase !== 'active') return undefined;
+    return subscribeSosEvent(activeEvent.id, (updated) => {
+      if (!updated) return;
+      setActiveEvent(updated);
+      if (updated.status !== 'active') {
+        setPhase('idle');
+        refreshEvents();
+      }
+    });
+  }, [activeEvent?.id, phase, refreshEvents]);
+
+  // 2-minute live escalation timer (runs until acknowledged or user marks "I am safe")
+  useEffect(() => {
+    if (phase !== 'active' || !activeEvent || activeEvent.acknowledged || !activeEvent.nextEscalationAt) {
+      setEscalationSecondsLeft(null);
+      return undefined;
+    }
+
+    const tick = async () => {
+      const targetMs = normalizeTimestampMs(activeEvent.nextEscalationAt);
+      const remaining = Math.max(0, Math.ceil((targetMs - Date.now()) / 1000));
+      setEscalationSecondsLeft(remaining);
+
+      if (remaining === 0 && !escalatingRef.current) {
+        escalatingRef.current = true;
+        try {
+          const escalated = await escalateSosEvent(activeEventRef.current);
+          if (escalated) setActiveEvent(escalated);
+          await refreshEvents();
+        } catch (err) {
+          console.error('Escalation failed:', err);
+        } finally {
+          escalatingRef.current = false;
+        }
+      }
+    };
+
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [phase, activeEvent?.id, activeEvent?.acknowledged, activeEvent?.nextEscalationAt, refreshEvents]);
+
   const stopTracking = useCallback(() => {
     if (stopWatchRef.current) {
       stopWatchRef.current();
@@ -71,7 +120,7 @@ export function useSOS({ uid, contacts, language, voiceSettings }) {
     }
   }, []);
 
-  // Keep GPS watch running while SOS is active
+  // Keep continuous GPS tracking running while SOS is active
   useEffect(() => {
     if (phase !== 'active' || !activeEvent?.id) {
       stopTracking();
@@ -106,8 +155,6 @@ export function useSOS({ uid, contacts, language, voiceSettings }) {
   const activateSos = useCallback(
     async (source = 'button') => {
       if (!uid) return;
-      // Show active SOS immediately without stalling on an 8-second GPS lock.
-      // Continuous watchLocation() refines the real coordinates as soon as GPS responds.
       const quickLoc = liveLocation || (await getCurrentLocation(1800));
       setLiveLocation(quickLoc);
       lastWriteAtRef.current = Date.now();
@@ -115,10 +162,13 @@ export function useSOS({ uid, contacts, language, voiceSettings }) {
 
       const created = await createSosEvent({
         uid,
+        userName: profile?.displayName || profile?.email || profile?.phoneNumber || 'SafeHer User',
         location: quickLoc,
         contacts,
         triggerSource: source,
         language,
+        shareMedicalInSos,
+        medicalInfo: profile?.medicalInfo || null,
       });
 
       setActiveEvent(created);
@@ -127,7 +177,7 @@ export function useSOS({ uid, contacts, language, voiceSettings }) {
       speakText(getActiveCue(voiceSettings?.voiceLanguage || 'en-IN'), voiceSettings);
       await refreshEvents();
     },
-    [uid, liveLocation, contacts, language, voiceSettings, refreshEvents]
+    [uid, profile, liveLocation, contacts, language, shareMedicalInSos, voiceSettings, refreshEvents]
   );
 
   const startCountdown = useCallback(
@@ -169,6 +219,18 @@ export function useSOS({ uid, contacts, language, voiceSettings }) {
     if (window.speechSynthesis) window.speechSynthesis.cancel();
   }, []);
 
+  const triggerManualEscalationDemo = useCallback(async () => {
+    if (!activeEventRef.current || escalatingRef.current) return;
+    escalatingRef.current = true;
+    try {
+      const escalated = await escalateSosEvent(activeEventRef.current);
+      if (escalated) setActiveEvent(escalated);
+      await refreshEvents();
+    } finally {
+      escalatingRef.current = false;
+    }
+  }, [refreshEvents]);
+
   const markSafe = useCallback(async () => {
     stopTracking();
     clearInterval(countdownTimerRef.current);
@@ -177,6 +239,7 @@ export function useSOS({ uid, contacts, language, voiceSettings }) {
     }
     setActiveEvent(null);
     setPhase('idle');
+    setEscalationSecondsLeft(null);
     setSafeBanner(true);
     if (window.speechSynthesis) window.speechSynthesis.cancel();
     await refreshEvents();
@@ -199,8 +262,11 @@ export function useSOS({ uid, contacts, language, voiceSettings }) {
     liveLocation,
     recentEvents,
     safeBanner,
+    escalationSecondsLeft,
     startCountdown,
     cancelCountdown,
+    triggerManualEscalationDemo,
     markSafe,
+    refreshEvents,
   };
 }

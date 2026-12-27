@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
-import { HeartPulse, Save } from 'lucide-react';
+import { HeartPulse, Save, User } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
+import { useSettings } from '../contexts/SettingsContext';
 
 const BLOOD_GROUPS = ['', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
 
 export default function ProfilePage({ profile, onSave }) {
   const { t } = useLanguage();
+  const { shareMedicalInSos, setShareMedicalInSos } = useSettings();
   const [form, setForm] = useState({
     displayName: '',
     email: '',
@@ -18,7 +20,7 @@ export default function ProfilePage({ profile, onSave }) {
     city: '',
   });
   const [saving, setSaving] = useState(false);
-  const [savedMsg, setSavedMsg] = useState('');
+  const [showSaved, setShowSaved] = useState(false);
 
   useEffect(() => {
     if (!profile) return;
@@ -38,7 +40,7 @@ export default function ProfilePage({ profile, onSave }) {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setSaving(true);
-    setSavedMsg('');
+    setShowSaved(false);
     try {
       await onSave({
         displayName: form.displayName,
@@ -53,8 +55,8 @@ export default function ProfilePage({ profile, onSave }) {
           city: form.city,
         },
       });
-      setSavedMsg(t('profile.saved'));
-      setTimeout(() => setSavedMsg(''), 3000);
+      setShowSaved(true);
+      setTimeout(() => setShowSaved(false), 3000);
     } finally {
       setSaving(false);
     }
@@ -62,12 +64,19 @@ export default function ProfilePage({ profile, onSave }) {
 
   return (
     <form className="page-section" onSubmit={handleSubmit}>
-      <div>
-        <h1>{t('profile.title')}</h1>
-        <p className="muted" style={{ marginTop: 2 }}>{t('profile.subtitle')}</p>
+      <div className="screen-header">
+        <div className="screen-title-group">
+          <span className="screen-icon-badge">
+            <User size={20} />
+          </span>
+          <div>
+            <h1>{t('profile.title')}</h1>
+            <p className="muted" style={{ marginTop: 2 }}>{t('profile.subtitle')}</p>
+          </div>
+        </div>
       </div>
 
-      {savedMsg && <div className="toast-inline" role="status">{savedMsg}</div>}
+      {showSaved && <div className="toast-inline" role="status">{t('profile.saved')}</div>}
 
       <section className="card">
         <div className="field">
@@ -117,8 +126,27 @@ export default function ProfilePage({ profile, onSave }) {
 
       <section className="card">
         <div className="row" style={{ gap: 8 }}>
-          <HeartPulse size={19} color="#b91c1c" />
+          <HeartPulse size={19} color="var(--coral-600)" />
           <h2>{t('profile.medicalHeading')}</h2>
+        </div>
+
+        {/* Phase 2 privacy toggle: allow/disallow medical info in SOS alert messages */}
+        <div className="card card--plum-soft" style={{ padding: '10px 13px' }}>
+          <div className="toggle-row" style={{ padding: 0 }}>
+            <div>
+              <div style={{ fontWeight: 700, fontSize: '0.88rem' }}>{t('profile.shareMedToggle')}</div>
+              <div className="micro">{t('profile.shareMedDesc')}</div>
+            </div>
+            <label className="switch" aria-label={t('profile.shareMedToggle')}>
+              <input
+                id="share-medical-sos-toggle"
+                type="checkbox"
+                checked={shareMedicalInSos}
+                onChange={(e) => setShareMedicalInSos(e.target.checked)}
+              />
+              <span className="switch-track" />
+            </label>
+          </div>
         </div>
 
         <div className="field">

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, Crosshair, Moon, Sun } from 'lucide-react';
+import { AlertTriangle, Crosshair, MapPin, Moon, Sun } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 import { listDangerZones } from '../services/db';
 import { getRiskLevel, getZoneRiskValue, DEMO_MAP_CENTER } from '../services/dangerZonesData';
@@ -48,10 +48,15 @@ export default function MapPage({ activeLocation }) {
 
   return (
     <div className="page-section">
-      <div className="section-header">
-        <div>
-          <h1>{t('map.title')}</h1>
-          <p className="muted" style={{ marginTop: 2 }}>{t('map.subtitle')}</p>
+      <div className="screen-header">
+        <div className="screen-title-group">
+          <span className="screen-icon-badge">
+            <MapPin size={20} />
+          </span>
+          <div>
+            <h1>{t('map.title')}</h1>
+            <p className="muted" style={{ marginTop: 2 }}>{t('map.subtitle')}</p>
+          </div>
         </div>
         <DemoBadge />
       </div>

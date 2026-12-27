@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Flag, Route, X } from 'lucide-react';
 import { LanguageProvider, useLanguage } from './i18n/LanguageContext';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { SettingsProvider, useSettings } from './contexts/SettingsContext';
@@ -19,19 +20,38 @@ import AuthPage from './pages/AuthPage';
 import HomePage from './pages/HomePage';
 import MapPage from './pages/MapPage';
 import ContactsPage from './pages/ContactsPage';
+import HistoryPage from './pages/HistoryPage';
+import AdminPage from './pages/AdminPage';
 import ProfilePage from './pages/ProfilePage';
 import SettingsPage from './pages/SettingsPage';
+import AcknowledgePage from './pages/AcknowledgePage';
+
+const VALID_TABS = ['home', 'map', 'contacts', 'history', 'admin', 'profile', 'settings'];
+
+function readAckParamsFromUrl() {
+  const params = new URLSearchParams(window.location.search);
+  const ack = params.get('ack');
+  if (!ack) return null;
+  return {
+    eventId: ack,
+    contactId: params.get('contact') || '1',
+    token: params.get('token') || '',
+  };
+}
 
 function SafeHerWorkspace() {
   const { t } = useLanguage();
   const { authUser, profile, loading, saveProfile, signOut } = useAuth();
-  const { language, voiceSettings, updateVoiceSettings } = useSettings();
+  const { language, voiceSettings, shareMedicalInSos, updateVoiceSettings } = useSettings();
   const install = useInstallPrompt();
+
+  const [ackView, setAckView] = useState(readAckParamsFromUrl);
+  const [soonModal, setSoonModal] = useState(null); // 'safeRoute' | 'reports' | null
 
   const [activeTab, setActiveTab] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     const tab = params.get('tab');
-    return ['home', 'map', 'contacts', 'profile', 'settings'].includes(tab) ? tab : 'home';
+    return VALID_TABS.includes(tab) ? tab : 'home';
   });
 
   const [isOnline, setIsOnline] = useState(
@@ -65,13 +85,15 @@ function SafeHerWorkspace() {
 
   const sos = useSOS({
     uid: authUser?.uid,
+    profile,
     contacts,
     language,
     voiceSettings,
+    shareMedicalInSos,
   });
 
   const voice = useVoiceSOS({
-    enabled: Boolean(authUser?.uid && voiceSettings.voiceSosEnabled && sos.phase === 'idle'),
+    enabled: Boolean(authUser?.uid && voiceSettings.voiceSosEnabled && sos.phase === 'idle' && !ackView),
     voiceLanguage: voiceSettings.voiceLanguage,
     keywords: voiceSettings.voiceKeywords,
     onTrigger: () => {
@@ -79,29 +101,33 @@ function SafeHerWorkspace() {
     },
   });
 
-  const handleToggleVoiceListening = () => {
-    updateVoiceSettings({ voiceSosEnabled: !voiceSettings.voiceSosEnabled });
+  const handleOpenAck = (event, contact) => {
+    setAckView({
+      eventId: event.id,
+      contactId: contact?.id || contact?.priority || '1',
+      token: event.ackToken || '',
+    });
   };
 
-  const handleAddContact = async (form) => {
-    await addContact(authUser.uid, form);
-    await refreshContacts();
+  const handleCloseAck = () => {
+    setAckView(null);
+    if (window.location.search.includes('ack=')) {
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+    sos.refreshEvents();
   };
 
-  const handleUpdateContact = async (existing, form) => {
-    await updateContact(existing.id, existing, form);
-    await refreshContacts();
-  };
-
-  const handleDeleteContact = async (contactId) => {
-    await deleteContact(contactId, authUser.uid);
-    await refreshContacts();
-  };
-
-  const handleReorderContacts = async (ordered) => {
-    const next = await reorderContacts(ordered);
-    setContacts(next);
-  };
+  // Dedicated Contact Acknowledgement page works straight from an alert link
+  if (ackView) {
+    return (
+      <AcknowledgePage
+        eventId={ackView.eventId}
+        contactId={ackView.contactId}
+        token={ackView.token}
+        onBack={handleCloseAck}
+      />
+    );
+  }
 
   if (loading) {
     return (
@@ -133,7 +159,11 @@ function SafeHerWorkspace() {
             voice={voice}
             voiceSettings={voiceSettings}
             onNavigate={setActiveTab}
-            onToggleVoiceListening={handleToggleVoiceListening}
+            onOpenAck={handleOpenAck}
+            onOpenSoon={setSoonModal}
+            onToggleVoiceListening={() =>
+              updateVoiceSettings({ voiceSosEnabled: !voiceSettings.voiceSosEnabled })
+            }
           />
         )}
 
@@ -142,19 +172,41 @@ function SafeHerWorkspace() {
         {activeTab === 'contacts' && (
           <ContactsPage
             contacts={contacts}
-            onAdd={handleAddContact}
-            onUpdate={handleUpdateContact}
-            onDelete={handleDeleteContact}
-            onReorder={handleReorderContacts}
+            onAdd={async (form) => {
+              await addContact(authUser.uid, form);
+              await refreshContacts();
+            }}
+            onUpdate={async (existing, form) => {
+              await updateContact(existing.id, existing, form);
+              await refreshContacts();
+            }}
+            onDelete={async (contactId) => {
+              await deleteContact(contactId, authUser.uid);
+              await refreshContacts();
+            }}
+            onReorder={async (ordered) => {
+              const next = await reorderContacts(ordered);
+              setContacts(next);
+            }}
           />
         )}
+
+        {activeTab === 'history' && (
+          <HistoryPage events={sos.recentEvents} onStartSos={() => setActiveTab('home')} />
+        )}
+
+        {activeTab === 'admin' && <AdminPage onOpenAck={handleOpenAck} />}
 
         {activeTab === 'profile' && (
           <ProfilePage profile={profile} onSave={saveProfile} />
         )}
 
         {activeTab === 'settings' && (
-          <SettingsPage install={install} onSignOut={signOut} />
+          <SettingsPage
+            install={install}
+            onNavigate={setActiveTab}
+            onSignOut={signOut}
+          />
         )}
       </AppShell>
 
@@ -164,6 +216,57 @@ function SafeHerWorkspace() {
           triggerSource={sos.triggerSource}
           onCancel={sos.cancelCountdown}
         />
+      )}
+
+      {/* Honest placeholder modal for later-phase quick actions */}
+      {soonModal && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setSoonModal(null)}
+        >
+          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="row row--between">
+              <div className="row" style={{ gap: 10 }}>
+                <span className="screen-icon-badge">
+                  {soonModal === 'safeRoute' ? <Route size={20} /> : <Flag size={20} />}
+                </span>
+                <div>
+                  <h2>
+                    {soonModal === 'safeRoute'
+                      ? t('home.actionSafeRoute')
+                      : t('home.actionReport')}
+                  </h2>
+                  <span className="tag tag--demo">{t('home.comingSoon')}</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Close"
+                onClick={() => setSoonModal(null)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <p className="muted">
+              {soonModal === 'safeRoute'
+                ? t('home.safeRouteSoonDesc')
+                : t('home.reportSoonDesc')}
+            </p>
+            <button
+              type="button"
+              className="btn btn--primary btn--full"
+              onClick={() => {
+                setSoonModal(null);
+                setActiveTab('map');
+              }}
+            >
+              {t('home.viewFullMap')}
+            </button>
+          </div>
+        </div>
       )}
     </>
   );

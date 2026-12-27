@@ -1,9 +1,20 @@
-import { CheckCircle2, Mic, MicOff, PhoneCall, ShieldCheck } from 'lucide-react';
+import {
+  CheckCircle2,
+  ChevronRight,
+  Flag,
+  History,
+  Mic,
+  MicOff,
+  PhoneCall,
+  Route,
+  ShieldCheck,
+  Users,
+} from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
-import { normalizeTimestampMs } from '../services/db';
 import { VOICE_LANGUAGES } from '../services/voiceService';
 import ActiveSosPanel from '../components/ActiveSosPanel';
 import EmergencyHelplines from '../components/EmergencyHelplines';
+import MiniMapPreview from '../components/MiniMapPreview';
 
 export default function HomePage({
   profile,
@@ -12,6 +23,8 @@ export default function HomePage({
   voice,
   voiceSettings,
   onNavigate,
+  onOpenAck,
+  onOpenSoon,
   onToggleVoiceListening,
 }) {
   const { t } = useLanguage();
@@ -21,13 +34,27 @@ export default function HomePage({
 
   return (
     <div className="page-section">
-      {/* Greeting & ready indicator */}
-      <div className="row row--between">
-        <div>
-          <h1>{firstName ? `${t('home.greeting')}, ${firstName}` : t('home.readyStatus')}</h1>
-          <p className="muted" style={{ marginTop: 2 }}>{t('home.readyDesc')}</p>
+      {/* Rich Plum Greeting Hero */}
+      <section className="card card--hero" style={{ gap: 8, padding: '18px 18px' }}>
+        <div className="row row--between">
+          <div>
+            <div style={{ fontSize: '0.76rem', opacity: 0.85, fontWeight: 600 }}>
+              {t('app.name')} · {t('app.phase')}
+            </div>
+            <h1 style={{ color: '#fff', marginTop: 2 }}>
+              {firstName ? `${t('home.greeting')}, ${firstName}` : t('home.readyStatus')}
+            </h1>
+          </div>
+          <span
+            className="status-chip"
+            style={{ background: 'rgba(45, 212, 191, 0.22)', color: '#99f6e4', borderColor: 'rgba(45, 212, 191, 0.42)' }}
+          >
+            <ShieldCheck size={14} />
+            {contacts.length > 0 ? `${contacts.length} ${t('nav.contacts')}` : t('home.readyStatus')}
+          </span>
         </div>
-      </div>
+        <p className="muted" style={{ fontSize: '0.84rem' }}>{t('home.readyDesc')}</p>
+      </section>
 
       {sos.safeBanner && (
         <div className="banner banner--safe" role="status">
@@ -40,16 +67,14 @@ export default function HomePage({
         <ActiveSosPanel
           activeEvent={sos.activeEvent}
           liveLocation={sos.liveLocation}
+          escalationSecondsLeft={sos.escalationSecondsLeft}
+          onEscalateDemo={sos.triggerManualEscalationDemo}
+          onOpenAck={onOpenAck}
           onMarkSafe={sos.markSafe}
           onOpenMap={() => onNavigate('map')}
         />
       ) : (
-        <section className="card" style={{ alignItems: 'center', padding: '22px 16px' }}>
-          <div className="row" style={{ gap: 6, color: 'var(--safe)', fontWeight: 650, fontSize: '0.88rem' }}>
-            <ShieldCheck size={17} />
-            <span>{t('home.readyStatus')}</span>
-          </div>
-
+        <section className="card card--plum-soft" style={{ alignItems: 'center', padding: '18px 14px 16px' }}>
           <div className="sos-stage">
             <div className="sos-ring">
               <button
@@ -68,18 +93,18 @@ export default function HomePage({
 
           {/* Voice SOS status strip */}
           <div
-            className="card card--subtle"
-            style={{ width: '100%', padding: '12px 14px', borderRadius: 14, gap: 8 }}
+            className="card"
+            style={{ width: '100%', padding: '11px 13px', borderRadius: 14, gap: 6 }}
           >
             <div className="row row--between">
               <div className="row" style={{ gap: 8, minWidth: 0 }}>
                 {voice.listening ? (
-                  <Mic size={18} color="#0f766e" />
+                  <Mic size={18} color="var(--safe-strong)" />
                 ) : (
-                  <MicOff size={18} color="#78716c" />
+                  <MicOff size={18} color="var(--ink-muted)" />
                 )}
                 <div style={{ minWidth: 0 }}>
-                  <div style={{ fontSize: '0.85rem', fontWeight: 650 }}>
+                  <div style={{ fontSize: '0.84rem', fontWeight: 700 }}>
                     {voice.listening
                       ? `${t('home.voiceListening')} ${voiceLangObj?.label || voiceSettings.voiceLanguage}`
                       : t('home.voiceOff')}
@@ -97,7 +122,7 @@ export default function HomePage({
                   id="voice-sos-quick-toggle"
                   type="button"
                   className={`btn ${voice.listening ? 'btn--danger-outline' : 'btn--secondary'}`}
-                  style={{ minHeight: 38, padding: '0 12px', fontSize: '0.82rem', flexShrink: 0 }}
+                  style={{ minHeight: 36, padding: '0 11px', fontSize: '0.78rem', flexShrink: 0 }}
                   onClick={onToggleVoiceListening}
                 >
                   {voice.listening ? t('home.voiceStop') : t('home.voiceStart')}
@@ -115,16 +140,103 @@ export default function HomePage({
         </section>
       )}
 
+      {/* Quick Action Cards */}
+      <section className="page-section" style={{ gap: 10 }}>
+        <h2>{t('home.quickActions')}</h2>
+        <div className="quick-grid">
+          <button
+            type="button"
+            className="quick-tile"
+            id="quick-safe-route"
+            onClick={() => onOpenSoon('safeRoute')}
+          >
+            <span className="quick-tile__icon quick-tile__icon--plum">
+              <Route size={20} />
+            </span>
+            <div>
+              <div className="quick-tile__title">{t('home.actionSafeRoute')}</div>
+              <div className="quick-tile__sub">{t('home.comingSoon')}</div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            className="quick-tile"
+            id="quick-report"
+            onClick={() => onOpenSoon('reports')}
+          >
+            <span className="quick-tile__icon quick-tile__icon--amber">
+              <Flag size={20} />
+            </span>
+            <div>
+              <div className="quick-tile__title">{t('home.actionReport')}</div>
+              <div className="quick-tile__sub">{t('home.comingSoon')}</div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            className="quick-tile"
+            id="quick-contacts"
+            onClick={() => onNavigate('contacts')}
+          >
+            <span className="quick-tile__icon quick-tile__icon--coral">
+              <Users size={20} />
+            </span>
+            <div>
+              <div className="quick-tile__title">{t('nav.contacts')}</div>
+              <div className="quick-tile__sub">{contacts.length} {t('home.savedCount')}</div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            className="quick-tile"
+            id="quick-history"
+            onClick={() => onNavigate('history')}
+          >
+            <span className="quick-tile__icon quick-tile__icon--teal">
+              <History size={20} />
+            </span>
+            <div>
+              <div className="quick-tile__title">{t('nav.history')}</div>
+              <div className="quick-tile__sub">{sos.recentEvents.length} {t('home.eventsCount')}</div>
+            </div>
+          </button>
+        </div>
+      </section>
+
+      {/* Mini Map Preview */}
+      <section className="card" style={{ gap: 10 }}>
+        <div className="section-header">
+          <h2>{t('home.miniMapTitle')}</h2>
+          <button
+            type="button"
+            className="btn btn--ghost"
+            style={{ minHeight: 34, padding: '0 8px', fontSize: '0.8rem' }}
+            onClick={() => onNavigate('map')}
+          >
+            {t('home.viewFullMap')}
+            <ChevronRight size={15} />
+          </button>
+        </div>
+        <MiniMapPreview location={sos.liveLocation} onOpenFullMap={() => onNavigate('map')} />
+        <div className="row row--between">
+          <span className="micro">{t('home.miniMapNote')}</span>
+          <span className="tag tag--demo">{t('app.demoBadge')}</span>
+        </div>
+      </section>
+
       <EmergencyHelplines />
 
-      {/* Top 3 Priority Contacts for instant calling */}
+      {/* Priority Contacts for instant calling */}
       <section className="page-section" style={{ gap: 10 }}>
         <div className="section-header">
           <h2>{t('home.priorityContacts')}</h2>
           <button
             type="button"
             className="btn btn--ghost"
-            style={{ minHeight: 36, padding: '0 10px', fontSize: '0.85rem' }}
+            style={{ minHeight: 36, padding: '0 10px', fontSize: '0.84rem' }}
             onClick={() => onNavigate('contacts')}
           >
             {t('home.manageContacts')}
@@ -132,11 +244,14 @@ export default function HomePage({
         </div>
 
         {topContacts.length === 0 ? (
-          <div className="card card--subtle" style={{ alignItems: 'center', textAlign: 'center' }}>
-            <p className="muted">{t('home.noContacts')}</p>
+          <div className="card empty-state" style={{ padding: '20px 16px' }}>
+            <div className="empty-illustration" style={{ width: 52, height: 52 }}>
+              <Users size={24} />
+            </div>
+            <p className="muted" style={{ maxWidth: 280 }}>{t('home.noContacts')}</p>
             <button
               type="button"
-              className="btn btn--secondary"
+              className="btn btn--primary"
               onClick={() => onNavigate('contacts')}
             >
               {t('home.addContactCta')}
@@ -158,9 +273,9 @@ export default function HomePage({
                 <a
                   href={`tel:${contact.phone.replace(/\s+/g, '')}`}
                   className="btn btn--secondary"
-                  style={{ minHeight: 42, padding: '0 12px', fontSize: '0.85rem' }}
+                  style={{ minHeight: 40, padding: '0 12px', fontSize: '0.82rem' }}
                 >
-                  <PhoneCall size={15} />
+                  <PhoneCall size={14} />
                   {t('contacts.call')}
                 </a>
               </div>
@@ -168,40 +283,6 @@ export default function HomePage({
           </div>
         )}
       </section>
-
-      {/* Recent SOS Events Log */}
-      {sos.recentEvents.length > 0 && (
-        <section className="page-section" style={{ gap: 10 }}>
-          <h2>{t('home.recentEvents')}</h2>
-          <div className="card" style={{ gap: 0, padding: '8px 14px' }}>
-            {sos.recentEvents.slice(0, 4).map((ev) => {
-              const dt = new Date(normalizeTimestampMs(ev.startedAt));
-              const statusLabel =
-                ev.status === 'active'
-                  ? t('home.statusActive')
-                  : ev.status === 'cancelled'
-                    ? t('home.statusCancelled')
-                    : t('home.statusResolved');
-              return (
-                <div key={ev.id} className="kv-row" style={{ padding: '10px 0', alignItems: 'center' }}>
-                  <div>
-                    <div style={{ fontWeight: 650, fontSize: '0.88rem' }}>
-                      {dt.toLocaleDateString()} · {dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                    </div>
-                    <div className="micro">
-                      {ev.triggerSource === 'voice' ? t('home.sourceVoice') : t('home.sourceButton')} ·{' '}
-                      {ev.alertsSent ? 'Alerts sent' : 'No alerts sent (Phase 1)'}
-                    </div>
-                  </div>
-                  <span className={`risk-pill risk-pill--${ev.status === 'active' ? 'high' : 'low'}`}>
-                    {statusLabel}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
     </div>
   );
 }

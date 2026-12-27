@@ -1,11 +1,6 @@
 /**
- * Firebase Initialization (Phase 1)
- *
- * Uses Vite environment variables only — NO hardcoded API keys.
- * Copy .env.example to .env and fill in your Firebase web app config.
- *
- * If keys are missing or still set to placeholders, SafeHer automatically
- * falls back to local browser demo storage so Phase 1 can be explored safely.
+ * SafeHer Phase 2 — Firebase Bootstrap
+ * No hardcoded API keys. Reads exclusively from Vite env variables.
  */
 import { initializeApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
@@ -19,6 +14,10 @@ const firebaseConfig = {
   messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '',
   appId: import.meta.env.VITE_FIREBASE_APP_ID || '',
 };
+
+export const vapidKey = import.meta.env.VITE_FIREBASE_VAPID_KEY || '';
+export const functionsBaseUrl = (import.meta.env.VITE_FUNCTIONS_BASE_URL || '').replace(/\/+$/, '');
+export const appBaseUrl = (import.meta.env.VITE_APP_BASE_URL || '').replace(/\/+$/, '');
 
 const forceDemo = String(import.meta.env.VITE_FORCE_DEMO_MODE || '').toLowerCase() === 'true';
 
@@ -35,6 +34,15 @@ function looksConfigured(cfg) {
 }
 
 export const isFirebaseConfigured = looksConfigured(firebaseConfig);
+export const isFcmConfigured =
+  isFirebaseConfigured &&
+  typeof vapidKey === 'string' &&
+  vapidKey.trim().length > 0 &&
+  !vapidKey.includes('your_');
+export const isFunctionsConfigured =
+  isFirebaseConfigured &&
+  typeof functionsBaseUrl === 'string' &&
+  functionsBaseUrl.startsWith('http');
 
 let app = null;
 let auth = null;

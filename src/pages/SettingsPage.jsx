@@ -1,8 +1,24 @@
 import { useEffect, useState } from 'react';
-import { Download, Globe, LogOut, Mic, Smartphone, Volume2 } from 'lucide-react';
+import {
+  Bell,
+  Download,
+  Globe,
+  LogOut,
+  MessageCircle,
+  MessageSquare,
+  Mic,
+  Moon,
+  Settings,
+  Smartphone,
+  Sun,
+  User,
+  Volume2,
+} from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 import { useSettings } from '../contexts/SettingsContext';
+import { useAuth } from '../contexts/AuthContext';
 import { isFirebaseConfigured } from '../services/firebase';
+import { getAlertChannelStatus, requestFcmToken } from '../services/alertService';
 import {
   DEFAULT_VOICE_KEYWORDS,
   getSampleTextForVoiceLang,
@@ -11,11 +27,25 @@ import {
   VOICE_LANGUAGES,
 } from '../services/voiceService';
 
-export default function SettingsPage({ install, onSignOut }) {
+export default function SettingsPage({ install, onNavigate, onSignOut }) {
   const { t, languages } = useLanguage();
-  const { language, voiceSettings, changeAppLanguage, updateVoiceSettings } = useSettings();
+  const { saveProfile } = useAuth();
+  const {
+    language,
+    theme,
+    shareMedicalInSos,
+    voiceSettings,
+    changeAppLanguage,
+    setTheme,
+    setShareMedicalInSos,
+    updateVoiceSettings,
+  } = useSettings();
   const [matchedVoiceName, setMatchedVoiceName] = useState('');
   const [showSaved, setShowSaved] = useState(false);
+  const [fcmMessage, setFcmMessage] = useState('');
+  const [fcmBusy, setFcmBusy] = useState(false);
+
+  const channels = getAlertChannelStatus();
 
   useEffect(() => {
     const updateMatch = () => {
@@ -47,8 +77,18 @@ export default function SettingsPage({ install, onSignOut }) {
     flashSaved();
   };
 
-  const handleTestVoice = () => {
-    speakText(getSampleTextForVoiceLang(voiceSettings.voiceLanguage), voiceSettings);
+  const handleEnablePush = async () => {
+    setFcmBusy(true);
+    setFcmMessage('');
+    try {
+      const res = await requestFcmToken();
+      setFcmMessage(res.message);
+      if (res.token) {
+        await saveProfile({ fcmToken: res.token });
+      }
+    } finally {
+      setFcmBusy(false);
+    }
   };
 
   const activeKeywords =
@@ -56,17 +96,119 @@ export default function SettingsPage({ install, onSignOut }) {
 
   return (
     <div className="page-section">
-      <div>
-        <h1>{t('settings.title')}</h1>
-        <p className="muted" style={{ marginTop: 2 }}>{t('settings.subtitle')}</p>
+      <div className="screen-header">
+        <div className="screen-title-group">
+          <span className="screen-icon-badge">
+            <Settings size={20} />
+          </span>
+          <div>
+            <h1>{t('settings.title')}</h1>
+            <p className="muted" style={{ marginTop: 2 }}>{t('settings.subtitle')}</p>
+          </div>
+        </div>
       </div>
 
       {showSaved && <div className="toast-inline" role="status">{t('settings.saved')}</div>}
 
+      {/* Quick shortcut to Profile & Medical */}
+      <button
+        type="button"
+        className="card card--plum-soft"
+        style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}
+        onClick={() => onNavigate('profile')}
+      >
+        <div className="row" style={{ gap: 10 }}>
+          <User size={20} color="var(--plum-600)" />
+          <div style={{ textAlign: 'left' }}>
+            <div style={{ fontWeight: 750 }}>{t('profile.title')}</div>
+            <div className="micro">{t('settings.openProfileSub')}</div>
+          </div>
+        </div>
+        <span className="tag">{t('nav.profile')}</span>
+      </button>
+
+      {/* Appearance: Light / Dark Mode */}
+      <section className="card">
+        <div className="row" style={{ gap: 8 }}>
+          {theme === 'dark' ? <Moon size={19} color="var(--plum-500)" /> : <Sun size={19} color="var(--amber)" />}
+          <h2>{t('settings.appearanceHeading')}</h2>
+        </div>
+        <div className="segmented" role="group" aria-label={t('settings.appearanceHeading')}>
+          <button
+            id="theme-btn-light"
+            type="button"
+            className={`segmented__btn ${theme === 'light' ? 'segmented__btn--active' : ''}`}
+            onClick={() => { setTheme('light'); flashSaved(); }}
+          >
+            <Sun size={15} />
+            {t('settings.lightMode')}
+          </button>
+          <button
+            id="theme-btn-dark"
+            type="button"
+            className={`segmented__btn segmented__btn--night ${theme === 'dark' ? 'segmented__btn--active' : ''}`}
+            onClick={() => { setTheme('dark'); flashSaved(); }}
+          >
+            <Moon size={15} />
+            {t('settings.darkMode')}
+          </button>
+        </div>
+      </section>
+
+      {/* Phase 2 Alert Channels & Privacy */}
+      <section className="card">
+        <div className="row" style={{ gap: 8 }}>
+          <Bell size={19} color="var(--coral-600)" />
+          <h2>{t('settings.alertsHeading')}</h2>
+        </div>
+        <p className="muted">{t('settings.alertsDesc')}</p>
+
+        <div className="alert-channel-row">
+          <span className={`channel-pill ${channels.push.configured ? 'channel-pill--sent' : 'channel-pill--sim'}`}>
+            <Bell size={12} /> Push (FCM): {channels.push.label}
+          </span>
+          <span className={`channel-pill ${channels.whatsapp.configured ? 'channel-pill--sent' : 'channel-pill--sim'}`}>
+            <MessageCircle size={12} /> WhatsApp: {channels.whatsapp.label}
+          </span>
+          <span className={`channel-pill ${channels.sms.configured ? 'channel-pill--sent' : 'channel-pill--sim'}`}>
+            <MessageSquare size={12} /> SMS: {channels.sms.label}
+          </span>
+        </div>
+
+        <button
+          id="enable-fcm-btn"
+          type="button"
+          className="btn btn--secondary btn--full"
+          disabled={fcmBusy}
+          onClick={handleEnablePush}
+        >
+          <Bell size={16} />
+          {fcmBusy ? '…' : t('settings.enablePushBtn')}
+        </button>
+        {fcmMessage && <div className="micro">{fcmMessage}</div>}
+
+        <div className="divider" />
+
+        <div className="toggle-row">
+          <div>
+            <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>{t('profile.shareMedToggle')}</div>
+            <div className="micro">{t('profile.shareMedDesc')}</div>
+          </div>
+          <label className="switch" aria-label={t('profile.shareMedToggle')}>
+            <input
+              type="checkbox"
+              checked={shareMedicalInSos}
+              onChange={(e) => { setShareMedicalInSos(e.target.checked); flashSaved(); }}
+            />
+            <span className="switch-track" />
+          </label>
+        </div>
+      </section>
+
       {/* App Language */}
       <section className="card">
         <div className="row" style={{ gap: 8 }}>
-          <Globe size={19} color="#18181b" />
+          <Globe size={19} />
           <h2>{t('settings.languageHeading')}</h2>
         </div>
         <p className="muted">{t('settings.languageDesc')}</p>
@@ -89,7 +231,7 @@ export default function SettingsPage({ install, onSignOut }) {
       {/* Voice & Voice SOS Trigger */}
       <section className="card">
         <div className="row" style={{ gap: 8 }}>
-          <Mic size={19} color="#b91c1c" />
+          <Mic size={19} color="var(--coral-600)" />
           <h2>{t('settings.voiceHeading')}</h2>
         </div>
         <p className="muted">{t('settings.voiceDesc')}</p>
@@ -143,7 +285,7 @@ export default function SettingsPage({ install, onSignOut }) {
           id="test-voice-btn"
           type="button"
           className="btn btn--secondary btn--full"
-          onClick={handleTestVoice}
+          onClick={() => speakText(getSampleTextForVoiceLang(voiceSettings.voiceLanguage), voiceSettings)}
         >
           <Volume2 size={17} />
           {t('settings.testVoice')}
@@ -153,7 +295,7 @@ export default function SettingsPage({ install, onSignOut }) {
 
         <div className="toggle-row">
           <div>
-            <div style={{ fontWeight: 650, fontSize: '0.95rem' }}>{t('settings.voiceSosToggle')}</div>
+            <div style={{ fontWeight: 700, fontSize: '0.92rem' }}>{t('settings.voiceSosToggle')}</div>
             <div className="micro">{t('settings.voiceSosDesc')}</div>
           </div>
           <label className="switch" aria-label={t('settings.voiceSosToggle')}>
@@ -168,7 +310,7 @@ export default function SettingsPage({ install, onSignOut }) {
         </div>
 
         <div>
-          <div className="micro" style={{ fontWeight: 650, marginBottom: 6 }}>
+          <div className="micro" style={{ fontWeight: 700, marginBottom: 6 }}>
             {t('settings.keywordsLabel')}
           </div>
           <div className="row row--wrap" style={{ gap: 6 }}>
@@ -182,31 +324,25 @@ export default function SettingsPage({ install, onSignOut }) {
       {/* PWA Install */}
       <section className="card">
         <div className="row" style={{ gap: 8 }}>
-          <Smartphone size={19} color="#0f766e" />
+          <Smartphone size={19} color="var(--safe-strong)" />
           <h2>{t('settings.pwaHeading')}</h2>
         </div>
         <p className="muted">
           {install.isInstalled
             ? t('settings.pwaInstalled')
-            : install.canPrompt
-              ? t('settings.pwaReady')
-              : install.isIos
-                ? t('install.iosHint')
-                : t('settings.pwaReady')}
+            : install.isIos
+              ? t('install.iosHint')
+              : t('settings.pwaReady')}
         </p>
         {install.canPrompt && (
-          <button
-            type="button"
-            className="btn btn--primary btn--full"
-            onClick={install.promptInstall}
-          >
+          <button type="button" className="btn btn--primary btn--full" onClick={install.promptInstall}>
             <Download size={17} />
             {t('settings.pwaInstallBtn')}
           </button>
         )}
       </section>
 
-      {/* Backend & Future Phases */}
+      {/* Backend Status */}
       <section className="card">
         <h2>{t('settings.systemHeading')}</h2>
         <div className="kv-row">
@@ -228,12 +364,7 @@ export default function SettingsPage({ install, onSignOut }) {
       {/* Account */}
       <section className="card">
         <h2>{t('settings.accountHeading')}</h2>
-        <button
-          id="sign-out-btn"
-          type="button"
-          className="btn btn--danger-outline btn--full"
-          onClick={onSignOut}
-        >
+        <button id="sign-out-btn" type="button" className="btn btn--danger-outline btn--full" onClick={onSignOut}>
           <LogOut size={17} />
           {t('auth.signOut')}
         </button>

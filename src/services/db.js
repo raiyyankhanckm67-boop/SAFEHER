@@ -1,15 +1,15 @@
 /**
- * Unified Data Repository (Phase 1)
+ * Unified Data Repository (Phase 1 + Phase 2)
  *
- * Matches the 4 Firestore collections exactly:
+ * Firestore collections:
  *   - users/{uid}
  *   - contacts/{contactId}
  *   - sos_events/{eventId}
  *   - danger_zones/{zoneId}
+ *   - admin_alerts/{alertId} (read-only for admin claim; written by Cloud Functions)
  *
- * Uses Cloud Firestore when configured in .env.
- * Falls back cleanly to namespaced localStorage demo collections when
- * Firebase keys are still placeholders.
+ * Falls back cleanly to namespaced localStorage demo collections when Firebase keys
+ * are still placeholders, broadcasting updates across tabs for live Ack & Admin testing.
  */
 import {
   addDoc,
@@ -19,6 +19,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   setDoc,
@@ -27,9 +28,16 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { db, isFirebaseConfigured } from './firebase';
+import { db, isFirebaseConfigured, isFunctionsConfigured } from './firebase';
 import { SAMPLE_DANGER_ZONES } from './dangerZonesData';
 import { DEFAULT_VOICE_KEYWORDS } from './voiceService';
+import {
+  buildAdminEscalationEntry,
+  buildSimulatedContactDispatch,
+  ESCALATION_INTERVAL_MS,
+  generateAckToken,
+  submitRemoteAcknowledgement,
+} from './alertService';
 
 const DEMO_KEYS = {
   users: 'safeher_demo_users',
@@ -44,6 +52,8 @@ export const DEFAULT_PREFERENCES = {
   voiceGender: 'female',
   voiceSosEnabled: false,
   voiceKeywords: DEFAULT_VOICE_KEYWORDS['en-IN'],
+  shareMedicalInSos: true,
+  theme: 'light',
 };
 
 export const DEFAULT_MEDICAL_INFO = {
@@ -54,6 +64,24 @@ export const DEFAULT_MEDICAL_INFO = {
   emergencyNote: '',
   city: '',
 };
+
+const localBus = new Set();
+
+function notifyLocalBus() {
+  localBus.forEach((cb) => {
+    try {
+      cb();
+    } catch {
+      // Ignore listener errors
+    }
+  });
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    if (e.key === DEMO_KEYS.sos_events) notifyLocalBus();
+  });
+}
 
 function readDemoMap(key) {
   try {
@@ -67,6 +95,7 @@ function readDemoMap(key) {
 function writeDemoMap(key, value) {
   try {
     localStorage.setItem(key, JSON.stringify(value));
+    if (key === DEMO_KEYS.sos_events) notifyLocalBus();
   } catch {
     // Ignore storage quota issues in demo mode
   }
@@ -108,6 +137,9 @@ function sanitizePreferences(input = {}) {
     voiceGender,
     voiceSosEnabled: Boolean(input.voiceSosEnabled),
     voiceKeywords: voiceKeywords.length ? voiceKeywords : DEFAULT_VOICE_KEYWORDS[voiceLanguage],
+    shareMedicalInSos:
+      input.shareMedicalInSos === undefined ? true : Boolean(input.shareMedicalInSos),
+    theme: input.theme === 'dark' ? 'dark' : 'light',
   };
 }
 
@@ -121,7 +153,7 @@ function sanitizeLocation(loc) {
   };
 }
 
-function normalizeTimestampMs(value) {
+export function normalizeTimestampMs(value) {
   if (!value) return Date.now();
   if (typeof value === 'number') return value;
   if (typeof value.toMillis === 'function') return value.toMillis();
@@ -150,6 +182,7 @@ export async function ensureUserProfile(authUser, extra = {}) {
     displayName: String(extra.displayName || authUser.displayName || '').slice(0, 100),
     email: String(authUser.email || extra.email || '').slice(0, 254),
     phoneNumber: String(authUser.phoneNumber || extra.phoneNumber || '').slice(0, 25),
+    fcmToken: String(extra.fcmToken || '').slice(0, 512),
     medicalInfo: sanitizeMedicalInfo(extra.medicalInfo || DEFAULT_MEDICAL_INFO),
     preferences: sanitizePreferences(extra.preferences || DEFAULT_PREFERENCES),
     createdAt: isFirebaseConfigured ? Timestamp.now() : Date.now(),
@@ -173,6 +206,7 @@ export async function updateUserProfile(uid, updates) {
     displayName: '',
     email: '',
     phoneNumber: '',
+    fcmToken: '',
     medicalInfo: DEFAULT_MEDICAL_INFO,
     preferences: DEFAULT_PREFERENCES,
     createdAt: isFirebaseConfigured ? Timestamp.now() : Date.now(),
@@ -183,6 +217,7 @@ export async function updateUserProfile(uid, updates) {
     displayName: String(updates.displayName ?? existing.displayName ?? '').slice(0, 100),
     email: String(updates.email ?? existing.email ?? '').slice(0, 254),
     phoneNumber: String(updates.phoneNumber ?? existing.phoneNumber ?? '').slice(0, 25),
+    fcmToken: String(updates.fcmToken ?? existing.fcmToken ?? '').slice(0, 512),
     medicalInfo: sanitizeMedicalInfo(updates.medicalInfo ?? existing.medicalInfo),
     preferences: sanitizePreferences(updates.preferences ?? existing.preferences),
     createdAt: existing.createdAt,
@@ -279,7 +314,6 @@ export async function deleteContact(contactId, uid) {
   } else {
     await deleteDoc(doc(db, 'contacts', contactId));
   }
-  // Re-normalize priority numbers to keep 1st, 2nd, 3rd sequential
   const remaining = await listContacts(uid);
   await reorderContacts(remaining);
 }
@@ -305,41 +339,93 @@ export async function reorderContacts(orderedContacts) {
   return orderedContacts.map((c, idx) => ({ ...c, priority: idx + 1 }));
 }
 
-/* ==================== SOS EVENTS COLLECTION ==================== */
+/* ==================== SOS EVENTS COLLECTION (PHASE 1 + 2) ==================== */
 
-export async function createSosEvent({ uid, location, contacts = [], triggerSource = 'button', language = 'en' }) {
+export async function createSosEvent({
+  uid,
+  userName = '',
+  location,
+  contacts = [],
+  triggerSource = 'button',
+  language = 'en',
+  shareMedicalInSos = true,
+  medicalInfo = null,
+}) {
   const loc = sanitizeLocation(location);
-  const now = isFirebaseConfigured ? Timestamp.now() : Date.now();
+  const nowMs = Date.now();
+  const nowTs = isFirebaseConfigured ? Timestamp.now() : nowMs;
+  const ackToken = generateAckToken();
+  const contactsSnapshot = contacts.slice(0, 20).map((c, idx) => ({
+    id: String(c.id || `c_${idx + 1}`),
+    name: String(c.name || '').slice(0, 100),
+    phone: String(c.phone || '').slice(0, 25),
+    priority: Number(c.priority || idx + 1),
+    relationship: String(c.relationship || '').slice(0, 60),
+  }));
+
+  const eventId = isFirebaseConfigured ? null : makeId('sos');
+  const nextEscMs = contactsSnapshot.length > 0 ? nowMs + ESCALATION_INTERVAL_MS : null;
+  const firstContact = contactsSnapshot[0] || null;
+
+  const initialAlertLog = firstContact
+    ? buildSimulatedContactDispatch({
+        event: { id: eventId || 'pending', ackToken },
+        contact: firstContact,
+        step: 1,
+      })
+    : [];
+
   const payload = {
     userId: uid,
+    userName: String(userName || 'SafeHer User').slice(0, 100),
     status: 'active',
     triggerSource: triggerSource === 'voice' ? 'voice' : 'button',
-    startedAt: now,
+    startedAt: nowTs,
     endedAt: null,
     initialLocation: loc,
     lastLocation: loc,
     locationTrail: [loc],
-    contactsSnapshot: contacts.slice(0, 20).map((c) => ({
-      name: String(c.name || '').slice(0, 100),
-      phone: String(c.phone || '').slice(0, 25),
-      priority: Number(c.priority || 1),
-      relationship: String(c.relationship || '').slice(0, 60),
-    })),
+    contactsSnapshot,
+    shareMedicalInSos: Boolean(shareMedicalInSos),
+    medicalSnapshot: shareMedicalInSos && medicalInfo ? sanitizeMedicalInfo(medicalInfo) : null,
     language: ['en', 'hi', 'kn'].includes(language) ? language : 'en',
-    alertsSent: false, // Phase 1 honest flag: never pretend real SMS/WhatsApp/push were sent
+    alertsSent: false, // Enforced false on client create; real Cloud Functions flip to true
     mode: isFirebaseConfigured ? 'firebase' : 'demo_local',
-    updatedAt: now,
+    ackToken,
+    escalationStep: isFirebaseConfigured ? 0 : firstContact ? 1 : 0,
+    nextEscalationAt: nextEscMs ? (isFirebaseConfigured ? Timestamp.fromMillis(nextEscMs) : nextEscMs) : null,
+    adminNotified: false,
+    adminNotifiedAt: null,
+    acknowledged: false,
+    acknowledgedBy: null,
+    acknowledgedAt: null,
+    responseTimeSeconds: null,
+    alertLog: isFirebaseConfigured ? [] : initialAlertLog.slice(0, 100),
+    updatedAt: nowTs,
   };
 
   if (!isFirebaseConfigured) {
     const map = readDemoMap(DEMO_KEYS.sos_events);
-    const id = makeId('sos');
-    map[id] = { id, ...payload };
+    map[eventId] = { id: eventId, ...payload };
     writeDemoMap(DEMO_KEYS.sos_events, map);
-    return map[id];
+    return map[eventId];
   }
 
   const ref = await addDoc(collection(db, 'sos_events'), payload);
+  // Patch generated eventId into simulated alertLog when Cloud Functions aren't deployed
+  if (firstContact && !isFunctionsConfigured) {
+    const fixedLog = buildSimulatedContactDispatch({
+      event: { id: ref.id, ackToken },
+      contact: firstContact,
+      step: 1,
+    });
+    await updateDoc(ref, {
+      escalationStep: 1,
+      alertLog: fixedLog,
+      updatedAt: Timestamp.now(),
+    });
+    return { id: ref.id, ...payload, escalationStep: 1, alertLog: fixedLog };
+  }
   return { id: ref.id, ...payload };
 }
 
@@ -378,6 +464,139 @@ export async function appendSosLocation(eventId, currentEvent, location) {
   };
 }
 
+export async function escalateSosEvent(currentEvent) {
+  if (!currentEvent || currentEvent.status !== 'active' || currentEvent.acknowledged) {
+    return currentEvent;
+  }
+  const contacts = Array.isArray(currentEvent.contactsSnapshot) ? currentEvent.contactsSnapshot : [];
+  const nextStep = (currentEvent.escalationStep || 0) + 1;
+  const nextContact = contacts[nextStep - 1] || null;
+  const prevLog = Array.isArray(currentEvent.alertLog) ? currentEvent.alertLog : [];
+  const newEntries = [];
+
+  if (nextContact) {
+    newEntries.push(
+      ...buildSimulatedContactDispatch({
+        event: currentEvent,
+        contact: nextContact,
+        step: nextStep,
+      })
+    );
+  }
+
+  // Always escalate to Admin after 2 minutes without acknowledgement
+  newEntries.push(buildAdminEscalationEntry(nextStep));
+
+  const nextLog = [...prevLog, ...newEntries].slice(-100);
+  const hasMoreContacts = nextStep < contacts.length;
+  const nextEscMs = hasMoreContacts ? Date.now() + ESCALATION_INTERVAL_MS : null;
+  const nowTs = isFirebaseConfigured ? Timestamp.now() : Date.now();
+
+  const patch = {
+    escalationStep: nextStep,
+    adminNotified: true,
+    adminNotifiedAt: currentEvent.adminNotifiedAt || nowTs,
+    nextEscalationAt: nextEscMs ? (isFirebaseConfigured ? Timestamp.fromMillis(nextEscMs) : nextEscMs) : null,
+    alertLog: nextLog,
+    updatedAt: nowTs,
+  };
+
+  if (!isFirebaseConfigured) {
+    const map = readDemoMap(DEMO_KEYS.sos_events);
+    if (map[currentEvent.id]) {
+      map[currentEvent.id] = { ...map[currentEvent.id], ...patch };
+      writeDemoMap(DEMO_KEYS.sos_events, map);
+      return map[currentEvent.id];
+    }
+    return currentEvent;
+  }
+
+  await updateDoc(doc(db, 'sos_events', currentEvent.id), patch);
+  return { ...currentEvent, ...patch };
+}
+
+export async function acknowledgeSosEvent({ eventId, contact, channel = 'link', note = '', token = '' }) {
+  if (isFirebaseConfigured && isFunctionsConfigured) {
+    return submitRemoteAcknowledgement({
+      eventId,
+      token,
+      contactName: contact?.name,
+      contactPhone: contact?.phone,
+      priority: contact?.priority,
+      channel,
+      note,
+    });
+  }
+
+  if (!isFirebaseConfigured) {
+    const map = readDemoMap(DEMO_KEYS.sos_events);
+    const existing = map[eventId];
+    if (!existing) throw new Error('SOS event not found in local demo storage.');
+    const nowMs = Date.now();
+    const startedMs = normalizeTimestampMs(existing.startedAt);
+    const responseTimeSeconds = Math.max(1, Math.round((nowMs - startedMs) / 1000));
+    const ackEntry = {
+      channel,
+      step: existing.escalationStep || 1,
+      priority: Number(contact?.priority || 1),
+      contactId: String(contact?.id || ''),
+      contactName: String(contact?.name || 'Emergency Contact').slice(0, 100),
+      contactPhone: String(contact?.phone || '').slice(0, 25),
+      status: 'acknowledged',
+      simulated: true,
+      message: note || 'Contact tapped "I am responding"',
+      timestamp: nowMs,
+    };
+
+    map[eventId] = {
+      ...existing,
+      acknowledged: true,
+      acknowledgedBy: {
+        contactId: String(contact?.id || ''),
+        name: String(contact?.name || 'Emergency Contact').slice(0, 100),
+        phone: String(contact?.phone || '').slice(0, 25),
+        priority: Number(contact?.priority || 1),
+        channel,
+        note: String(note || '').slice(0, 200),
+      },
+      acknowledgedAt: nowMs,
+      responseTimeSeconds,
+      nextEscalationAt: null,
+      alertLog: [...(existing.alertLog || []), ackEntry].slice(-100),
+      updatedAt: nowMs,
+    };
+    writeDemoMap(DEMO_KEYS.sos_events, map);
+    return map[eventId];
+  }
+
+  // Firebase Live Mode without Cloud Functions URL: owner-only update for demo/self-test
+  const ref = doc(db, 'sos_events', eventId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) throw new Error('SOS event not found.');
+  const existing = snap.data();
+  const startedMs = normalizeTimestampMs(existing.startedAt);
+  const responseTimeSeconds = Math.max(1, Math.round((Date.now() - startedMs) / 1000));
+  const nowTs = Timestamp.now();
+
+  const patch = {
+    acknowledged: true,
+    acknowledgedBy: {
+      contactId: String(contact?.id || ''),
+      name: String(contact?.name || 'Emergency Contact').slice(0, 100),
+      phone: String(contact?.phone || '').slice(0, 25),
+      priority: Number(contact?.priority || 1),
+      channel,
+      note: String(note || '').slice(0, 200),
+    },
+    acknowledgedAt: nowTs,
+    responseTimeSeconds,
+    nextEscalationAt: null,
+    updatedAt: nowTs,
+  };
+  await updateDoc(ref, patch);
+  return { id: eventId, ...existing, ...patch };
+}
+
 export async function resolveSosEvent(eventId, status = 'resolved') {
   const nextStatus = status === 'cancelled' ? 'cancelled' : 'resolved';
   const now = isFirebaseConfigured ? Timestamp.now() : Date.now();
@@ -389,6 +608,7 @@ export async function resolveSosEvent(eventId, status = 'resolved') {
         ...map[eventId],
         status: nextStatus,
         endedAt: now,
+        nextEscalationAt: null,
         updatedAt: now,
       };
       writeDemoMap(DEMO_KEYS.sos_events, map);
@@ -400,12 +620,23 @@ export async function resolveSosEvent(eventId, status = 'resolved') {
   await updateDoc(doc(db, 'sos_events', eventId), {
     status: nextStatus,
     endedAt: now,
+    nextEscalationAt: null,
     updatedAt: now,
   });
   return { id: eventId, status: nextStatus, endedAt: now, updatedAt: now };
 }
 
-export async function listSosEvents(uid, maxItems = 10) {
+export async function getSosEventById(eventId) {
+  if (!eventId) return null;
+  if (!isFirebaseConfigured) {
+    const map = readDemoMap(DEMO_KEYS.sos_events);
+    return map[eventId] || null;
+  }
+  const snap = await getDoc(doc(db, 'sos_events', eventId));
+  return snap.exists() ? { id: snap.id, ...snap.data() } : null;
+}
+
+export async function listSosEvents(uid, maxItems = 30) {
   if (!uid) return [];
   if (!isFirebaseConfigured) {
     const map = readDemoMap(DEMO_KEYS.sos_events);
@@ -426,8 +657,61 @@ export async function listSosEvents(uid, maxItems = 10) {
 }
 
 export async function getActiveSosEvent(uid) {
-  const events = await listSosEvents(uid, 5);
+  const events = await listSosEvents(uid, 10);
   return events.find((e) => e.status === 'active') || null;
+}
+
+export function subscribeSosEvent(eventId, callback) {
+  if (!eventId) return () => {};
+  if (!isFirebaseConfigured) {
+    const emit = () => {
+      const map = readDemoMap(DEMO_KEYS.sos_events);
+      callback(map[eventId] || null);
+    };
+    emit();
+    localBus.add(emit);
+    return () => localBus.delete(emit);
+  }
+  return onSnapshot(doc(db, 'sos_events', eventId), (snap) => {
+    callback(snap.exists() ? { id: snap.id, ...snap.data() } : null);
+  });
+}
+
+export function subscribeAllSosEventsForAdmin(callback) {
+  if (!isFirebaseConfigured) {
+    const emit = () => {
+      const map = readDemoMap(DEMO_KEYS.sos_events);
+      const list = Object.values(map).sort(
+        (a, b) => normalizeTimestampMs(b.startedAt) - normalizeTimestampMs(a.startedAt)
+      );
+      callback({ events: list, isDemoPreview: true, error: '' });
+    };
+    emit();
+    localBus.add(emit);
+    return () => localBus.delete(emit);
+  }
+
+  const q = query(collection(db, 'sos_events'), orderBy('startedAt', 'desc'), limit(50));
+  return onSnapshot(
+    q,
+    (snap) => {
+      callback({
+        events: snap.docs.map((d) => ({ id: d.id, ...d.data() })),
+        isDemoPreview: false,
+        error: '',
+      });
+    },
+    (err) => {
+      callback({
+        events: [],
+        isDemoPreview: false,
+        error:
+          err?.code === 'permission-denied'
+            ? 'Admin access requires the `admin: true` Firebase custom claim (see PHASE2_SETUP.md).'
+            : err?.message || 'Unable to load admin alerts.',
+      });
+    }
+  );
 }
 
 /* ==================== DANGER ZONES COLLECTION ==================== */
@@ -451,9 +735,7 @@ export async function listDangerZones() {
       return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     }
   } catch {
-    // Fallback cleanly to sample demo zones if Firestore collection isn't seeded yet
+    // Fallback cleanly to sample demo zones
   }
   return SAMPLE_DANGER_ZONES;
 }
-
-export { normalizeTimestampMs };

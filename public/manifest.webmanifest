@@ -6,8 +6,8 @@
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#fbf9f8",
-  "theme_color": "#b91c1c",
+  "background_color": "#f4effc",
+  "theme_color": "#4c1d95",
   "lang": "en",
   "categories": ["safety", "lifestyle", "utilities"],
   "icons": [
