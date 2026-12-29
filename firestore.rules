@@ -172,6 +172,42 @@ rules_version = '2';
 //         All client writes denied (recomputed exclusively by `riskScoreUpdater`
 //         Cloud Function via Admin SDK).
 //
+// Collection: admins
+// Document ID: {adminEmail} (lowercase email address)
+// Access: Spark-plan admin allowlist managed exclusively via Firebase Console or
+//         Admin SDK. Signed-in users may only `get` their own lowercase email
+//         doc; `list`, `create`, `update`, and `delete` are denied to all clients.
+//         NOTE: `email_verified == true` is intentionally NOT required here
+//         because freshly created admin emails in this live Spark-plan
+//         Email/Password project start unverified, and Firebase Auth enforces
+//         unique email ownership.
+// Fields (Console / Admin SDK managed):
+//   - enabled: bool (required to be true for admin authority via isAdmin())
+//
+// Collection: location_shares
+// Document ID: {shareId} (unguessable 20-32+ char CSPRNG ID generated client-side)
+// Access:
+//   - get: Owner (`resource.data.userId == request.auth.uid`), OR any
+//          authenticated user with the unguessable share link ONLY while
+//          `status == 'active'` and `expiresAt > request.time`, OR Admin.
+//   - list: Owner OR Admin only (prevents enumeration of active share links).
+//   - create: Owner only (`status == 'active'`, `expiresAt > startedAt`,
+//             `expiresAt <= request.time + 35m`, `stoppedAt` omitted or null).
+//   - update: Owner only (immutable fields protected; `stopped` cannot reopen
+//             or be modified; `stoppedAt` must be timestamp when stopped).
+//   - delete: Owner OR Admin.
+// Fields (strict allowlist):
+//   - userId: string (required, immutable, must equal request.auth.uid)
+//   - userName: string (required, 1..100 chars, immutable)
+//   - status: string enum ['active', 'stopped'] (required; 'active' on create;
+//       'stopped' cannot transition back to 'active')
+//   - startedAt: timestamp (required, immutable)
+//   - expiresAt: timestamp (required, immutable; > startedAt and <= request.time + 35m on create)
+//   - stoppedAt: timestamp or null (optional; null/omitted while active, timestamp when stopped)
+//   - lastLocation: map (required) — see isValidLocation()
+//   - locationTrail: list of maps (required, max 200 items) — see isValidLocationTrail()
+//   - updatedAt: timestamp (required)
+//
 // ============================================================================
 
 service cloud.firestore {
@@ -185,9 +221,27 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function hasAdminDoc() {
+      let email = request.auth.token.get('email', null);
+      return email is string &&
+        email.size() > 0 &&
+        exists(/databases/$(database)/documents/admins/$(email.lower())) &&
+        get(/databases/$(database)/documents/admins/$(email.lower())).data.get('enabled', false) == true;
+    }
+
     function isAdmin() {
-      // Trusted authority source: Firebase Auth custom claim ONLY (never document data).
-      return isAuthenticated() && request.auth.token.admin == true;
+      // Trusted authority sources (never client-writable document data):
+      // 1. Firebase Auth custom claim (`request.auth.token.admin == true`) for
+      //    backward compatibility.
+      // 2. Console/Admin-SDK-managed `/admins/{email}` document (lowercase email
+      //    doc ID) with `enabled == true`.
+      // Note: `email_verified == true` is intentionally NOT required here because
+      // this live Spark-plan Email/Password project creates admin emails that start
+      // unverified, and Firebase Auth enforces unique email ownership.
+      return isAuthenticated() && (
+        request.auth.token.get('admin', false) == true ||
+        hasAdminDoc()
+      );
     }
 
     function isOwner(userId) {
@@ -647,6 +701,53 @@ service cloud.firestore {
           isValidString(data.reviewedBy, 0, 128));
     }
 
+    function isValidLocationTrail(trail) {
+      return isValidList(trail, 200) &&
+        (trail.size() == 0 ||
+          (isValidLocation(trail[0]) &&
+           isValidLocation(trail[trail.size() - 1])));
+    }
+
+    function isValidLocationShare(data) {
+      return hasOnlyAllowedFields(data, [
+          'userId',
+          'userName',
+          'status',
+          'startedAt',
+          'expiresAt',
+          'stoppedAt',
+          'lastLocation',
+          'locationTrail',
+          'updatedAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'userId',
+          'userName',
+          'status',
+          'startedAt',
+          'expiresAt',
+          'lastLocation',
+          'locationTrail',
+          'updatedAt'
+        ]) &&
+        data.userId is string &&
+        data.userId == request.auth.uid &&
+        isValidString(data.userName, 1, 100) &&
+        data.status in ['active', 'stopped'] &&
+        data.startedAt is timestamp &&
+        data.expiresAt is timestamp &&
+        data.expiresAt > data.startedAt &&
+        isValidLocation(data.lastLocation) &&
+        isValidLocationTrail(data.locationTrail) &&
+        data.updatedAt is timestamp &&
+        ((data.status == 'active' && data.get('stoppedAt', null) == null) ||
+         (data.status == 'stopped' && data.get('stoppedAt', null) is timestamp));
+    }
+
+    function isValidLocationShareStatusTransition(prevStatus, nextStatus) {
+      return prevStatus == 'active' && nextStatus in ['active', 'stopped'];
+    }
+
     // ========================================================================
     // Collection Rules
     // ========================================================================
@@ -841,6 +942,75 @@ service cloud.firestore {
     match /danger_zones/{zoneId} {
       allow read: if true;
       allow write: if false;
+    }
+
+    // 11. Admin allowlist (Spark-plan admin authority) — keyed by lowercase email.
+    //     Managed exclusively via Firebase Console / Admin SDK; all client writes
+    //     and list queries are denied to prevent enumeration or privilege escalation.
+    //     Signed-in users may only `get` their own lowercase email doc to check
+    //     their own admin status.
+    //     Note: `email_verified == true` is intentionally NOT required because
+    //     freshly created admin emails in this Spark-plan Email/Password project
+    //     start unverified, and Firebase Auth enforces unique email ownership.
+    match /admins/{adminEmail} {
+      allow get: if isAuthenticated() &&
+                    request.auth.token.get('email', null) is string &&
+                    request.auth.token.email.lower() == adminEmail;
+      allow list, create, update, delete: if false;
+    }
+
+    // 12. Live Location Share sessions (30-minute temporary share links).
+    //     - Document ID `{shareId}` is an unguessable 20-32+ char CSPRNG ID
+    //       generated client-side.
+    //     - `get` is permitted to the owner, any authenticated user holding the
+    //       unguessable link ONLY while active and unexpired (evaluated before
+    //       isAdmin() to avoid unnecessary /admins reads on Spark plan), or admins.
+    //     - `list` is strictly restricted to owner or admin.
+    //     - Client creates must be `active`, expire after `startedAt` and within
+    //       35 minutes of `request.time` (30 min share + 5 min clock skew allowance),
+    //       and have `stoppedAt` omitted or null.
+    //     - Owner-only updates protect immutable fields and prevent reopening or
+    //       mutating stopped sessions (`stopped` -> `active` denied).
+    match /location_shares/{shareId} {
+      allow get: if isAuthenticated() && (
+                      resource.data.userId == request.auth.uid ||
+                      (resource.data.status == 'active' &&
+                       resource.data.expiresAt > request.time) ||
+                      isAdmin()
+                    );
+
+      allow list: if (isAuthenticated() &&
+                       resource.data.userId == request.auth.uid) ||
+                      isAdmin();
+
+      allow create: if isAuthenticated() &&
+                       request.resource.data.userId == request.auth.uid &&
+                       request.resource.data.status == 'active' &&
+                       request.resource.data.expiresAt is timestamp &&
+                       request.resource.data.startedAt is timestamp &&
+                       request.resource.data.expiresAt > request.resource.data.startedAt &&
+                       request.resource.data.expiresAt <= request.time + duration.value(35, 'm') &&
+                       request.resource.data.get('stoppedAt', null) == null &&
+                       isValidLocationShare(request.resource.data);
+
+      allow update: if isAuthenticated() &&
+                       resource.data.userId == request.auth.uid &&
+                       request.resource.data.userId == request.auth.uid &&
+                       areImmutableFieldsUnchanged([
+                         'userId',
+                         'userName',
+                         'startedAt',
+                         'expiresAt'
+                       ]) &&
+                       isValidLocationShareStatusTransition(
+                         resource.data.status,
+                         request.resource.data.status
+                       ) &&
+                       isValidLocationShare(request.resource.data);
+
+      allow delete: if (isAuthenticated() &&
+                         resource.data.userId == request.auth.uid) ||
+                        isAdmin();
     }
 
     // Catch-all default deny for every other collection and subcollection.

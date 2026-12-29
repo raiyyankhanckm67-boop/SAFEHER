@@ -1,5 +1,5 @@
-/* SafeHer Service Worker — Offline App Shell (v3) */
-const CACHE_VERSION = 'safeher-v3';
+/* SafeHer Service Worker — Offline App Shell (v4) */
+const CACHE_VERSION = 'safeher-v4';
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 
@@ -61,7 +61,9 @@ self.addEventListener('fetch', (event) => {
     url.hostname.includes('firebaseio.com') ||
     url.hostname.includes('cloudfunctions.net') ||
     url.hostname.includes('router.project-osrm.org') ||
-    url.hostname.includes('nominatim.openstreetmap.org')
+    url.hostname.includes('nominatim.openstreetmap.org') ||
+    url.hostname.includes('overpass-api.de') ||
+    url.hostname.includes('overpass.kumi.systems')
   ) {
     return;
   }

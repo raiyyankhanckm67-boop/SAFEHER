@@ -1,20 +1,29 @@
+import { useState } from 'react';
 import {
+  Check,
   CheckCircle2,
   ChevronRight,
+  Clock,
+  Copy,
   Flag,
   Lock,
   MessageSquare,
   Mic,
   MicOff,
+  Navigation,
   PhoneCall,
   RefreshCw,
   Route,
+  Share2,
+  Shield,
   ShieldCheck,
+  Square,
   Trash2,
   Users,
   WifiOff,
 } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
+import { formatRemainingTime } from '../services/liveShareService';
 import { buildSmsFallbackHref } from '../services/offlineQueueService';
 import { VOICE_LANGUAGES } from '../services/voiceService';
 import ActiveSosPanel from '../components/ActiveSosPanel';
@@ -25,17 +34,45 @@ export default function HomePage({
   profile,
   contacts,
   sos,
+  liveShare,
   voice,
   voiceSettings,
   onNavigate,
   onOpenAck,
+  onOpenShareViewer,
   onToggleVoiceListening,
 }) {
   const { t } = useLanguage();
+  const [linkCopied, setLinkCopied] = useState(false);
   const topContacts = contacts.slice(0, 3);
   const firstContact = contacts[0] || null;
   const voiceLangObj = VOICE_LANGUAGES.find((l) => l.code === voiceSettings.voiceLanguage);
   const firstName = (profile?.displayName || '').trim().split(' ')[0];
+
+  const handleCopyShareLink = async () => {
+    if (!liveShare?.shareUrl) return;
+    try {
+      await navigator.clipboard.writeText(liveShare.shareUrl);
+    } catch {
+      // Fallback ignored on restricted browsers
+    }
+    setLinkCopied(true);
+    setTimeout(() => setLinkCopied(false), 2200);
+  };
+
+  const handleSendShareLink = async () => {
+    if (!liveShare?.shareUrl) return;
+    const text = `${t('share.shareMessage')} ${liveShare.shareUrl}`;
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title: 'SafeHer Live Location', text, url: liveShare.shareUrl });
+        return;
+      } catch {
+        // User cancelled or share unavailable — fall through to WhatsApp link
+      }
+    }
+    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
+  };
 
   return (
     <div className="page-section">
@@ -224,10 +261,129 @@ export default function HomePage({
         </section>
       )}
 
-      {/* Phase 3 Quick Action Cards — all fully live */}
+      {/* Live Location Share Card (30-minute expiring share link) */}
+      {liveShare && (
+        <section
+          className={`card live-share-card ${liveShare.activeShare ? 'live-share-card--active' : ''}`}
+          aria-live="polite"
+        >
+          {liveShare.activeShare ? (
+            <>
+              <div className="row row--between">
+                <div className="row" style={{ gap: 8 }}>
+                  <span className="status-chip status-chip--sos">
+                    <span className="live-dot" />
+                    {t('share.liveBadge')}
+                  </span>
+                  <h3>{t('share.activeTitle')}</h3>
+                </div>
+                <span className="live-share-timer">
+                  <Clock size={14} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+                  {formatRemainingTime(liveShare.secondsLeft)}
+                </span>
+              </div>
+
+              <p className="micro">
+                {formatRemainingTime(liveShare.secondsLeft)} {t('share.remaining')} ·{' '}
+                {liveShare.gpsStatus === 'gps' ? t('share.gpsLive') : t('share.gpsDemo')}
+              </p>
+
+              <div className="form-grid form-grid--2">
+                <button
+                  id="share-copy-link-btn"
+                  type="button"
+                  className="btn btn--secondary"
+                  style={{ minHeight: 42, fontSize: '0.82rem', padding: '0 10px', minWidth: 0 }}
+                  onClick={handleCopyShareLink}
+                >
+                  {linkCopied ? <Check size={15} /> : <Copy size={15} />}
+                  {linkCopied ? t('share.copied') : t('share.copyLink')}
+                </button>
+                <button
+                  id="share-send-link-btn"
+                  type="button"
+                  className="btn btn--primary"
+                  style={{ minHeight: 42, fontSize: '0.82rem', padding: '0 10px', minWidth: 0 }}
+                  onClick={handleSendShareLink}
+                >
+                  <Share2 size={15} />
+                  {t('share.shareLink')}
+                </button>
+              </div>
+
+              <div className="form-grid form-grid--2">
+                <button
+                  id="share-view-map-btn"
+                  type="button"
+                  className="btn btn--secondary"
+                  style={{ minHeight: 42, fontSize: '0.82rem', padding: '0 10px', minWidth: 0 }}
+                  onClick={() => onOpenShareViewer?.(liveShare.activeShare.id)}
+                >
+                  <Navigation size={15} />
+                  {t('share.viewMap')}
+                </button>
+                <button
+                  id="stop-live-share-btn"
+                  type="button"
+                  className="btn btn--danger-outline"
+                  style={{ minHeight: 42, fontSize: '0.82rem', padding: '0 10px', minWidth: 0 }}
+                  disabled={liveShare.busy}
+                  onClick={liveShare.stopShare}
+                >
+                  <Square size={13} />
+                  {t('share.stopBtn')}
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="row" style={{ gap: 10 }}>
+                <span className="quick-tile__icon quick-tile__icon--coral" style={{ width: 42, height: 42 }}>
+                  <Navigation size={20} />
+                </span>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <h3>{t('share.idleTitle')}</h3>
+                  <p className="micro">{t('share.idleDesc')}</p>
+                </div>
+              </div>
+              {liveShare.error && (
+                <div className="error-inline" role="alert">{liveShare.error}</div>
+              )}
+              <button
+                id="share-live-location-btn"
+                type="button"
+                className="btn btn--primary btn--full"
+                style={{ minHeight: 48 }}
+                disabled={liveShare.busy}
+                onClick={liveShare.startShare}
+              >
+                <Navigation size={17} />
+                {liveShare.busy ? '…' : t('share.buttonLabel')}
+              </button>
+            </>
+          )}
+        </section>
+      )}
+
+      {/* Quick Action Cards */}
       <section className="page-section" style={{ gap: 10 }}>
         <h2>{t('home.quickActions')}</h2>
-        <div className="quick-grid">
+        <div className="quick-grid quick-grid--five">
+          <button
+            type="button"
+            className="quick-tile"
+            id="quick-nearby-help"
+            onClick={() => onNavigate('nearby')}
+          >
+            <span className="quick-tile__icon quick-tile__icon--plum">
+              <Shield size={20} />
+            </span>
+            <div>
+              <div className="quick-tile__title">{t('nearby.title')}</div>
+              <div className="quick-tile__sub">{t('nearby.tileSub')}</div>
+            </div>
+          </button>
+
           <button
             type="button"
             className="quick-tile"

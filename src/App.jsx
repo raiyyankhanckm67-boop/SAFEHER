@@ -4,6 +4,7 @@ import { LanguageProvider, useLanguage } from './i18n/LanguageContext';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { SettingsProvider, useSettings } from './contexts/SettingsContext';
 import { useInstallPrompt } from './hooks/useInstallPrompt';
+import { useLiveShare } from './hooks/useLiveShare';
 import { useSOS } from './hooks/useSOS';
 import { useVoiceSOS } from './hooks/useVoiceSOS';
 import {
@@ -19,6 +20,7 @@ import SosCountdownOverlay from './components/SosCountdownOverlay';
 import AuthPage from './pages/AuthPage';
 import HomePage from './pages/HomePage';
 import MapPage from './pages/MapPage';
+import NearbyHelpPage from './pages/NearbyHelpPage';
 import SafeRoutePage from './pages/SafeRoutePage';
 import EvidenceVaultPage from './pages/EvidenceVaultPage';
 import ReportPage from './pages/ReportPage';
@@ -28,10 +30,12 @@ import AdminPage from './pages/AdminPage';
 import ProfilePage from './pages/ProfilePage';
 import SettingsPage from './pages/SettingsPage';
 import AcknowledgePage from './pages/AcknowledgePage';
+import LiveShareViewerPage from './pages/LiveShareViewerPage';
 
 const USER_TABS = [
   'home',
   'map',
+  'nearby',
   'route',
   'evidence',
   'report',
@@ -50,6 +54,12 @@ function readAckParamsFromUrl() {
     contactId: params.get('contact') || '1',
     token: params.get('token') || '',
   };
+}
+
+function readShareParamFromUrl() {
+  const params = new URLSearchParams(window.location.search);
+  const share = params.get('share');
+  return share ? share.trim() : null;
 }
 
 function AdminWorkspace({ onOpenAck, onSignOut }) {
@@ -110,6 +120,7 @@ function SafeHerWorkspace() {
   const install = useInstallPrompt();
 
   const [ackView, setAckView] = useState(readAckParamsFromUrl);
+  const [shareViewId, setShareViewId] = useState(readShareParamFromUrl);
 
   const [activeTab, setActiveTab] = useState(() => {
     const params = new URLSearchParams(window.location.search);
@@ -159,8 +170,13 @@ function SafeHerWorkspace() {
     shareMedicalInSos,
   });
 
+  const liveShare = useLiveShare({
+    uid: !isAdmin ? authUser?.uid : null,
+    userName: profile?.displayName || authUser?.displayName || 'SafeHer User',
+  });
+
   const voice = useVoiceSOS({
-    enabled: Boolean(authUser?.uid && !isAdmin && voiceSettings.voiceSosEnabled && sos.phase === 'idle' && !ackView),
+    enabled: Boolean(authUser?.uid && !isAdmin && voiceSettings.voiceSosEnabled && sos.phase === 'idle' && !ackView && !shareViewId),
     voiceLanguage: voiceSettings.voiceLanguage,
     keywords: voiceSettings.voiceKeywords,
     onTrigger: () => {
@@ -182,6 +198,13 @@ function SafeHerWorkspace() {
       window.history.replaceState({}, '', window.location.pathname);
     }
     sos.refreshEvents();
+  };
+
+  const handleCloseShare = () => {
+    setShareViewId(null);
+    if (window.location.search.includes('share=')) {
+      window.history.replaceState({}, '', window.location.pathname);
+    }
   };
 
   if (ackView) {
@@ -208,6 +231,11 @@ function SafeHerWorkspace() {
     return <AuthPage />;
   }
 
+  // Contacts opening a ?share= link see the live map immediately after signing in
+  if (shareViewId) {
+    return <LiveShareViewerPage shareId={shareViewId} onBack={handleCloseShare} />;
+  }
+
   // Dedicated Admin-only experience — normal users never see admin screens
   if (isAdmin) {
     return <AdminWorkspace onOpenAck={handleOpenAck} onSignOut={signOut} />;
@@ -227,17 +255,28 @@ function SafeHerWorkspace() {
             profile={profile}
             contacts={contacts}
             sos={sos}
+            liveShare={liveShare}
             voice={voice}
             voiceSettings={voiceSettings}
             onNavigate={setActiveTab}
             onOpenAck={handleOpenAck}
+            onOpenShareViewer={(id) => setShareViewId(id)}
             onToggleVoiceListening={() =>
               updateVoiceSettings({ voiceSosEnabled: !voiceSettings.voiceSosEnabled })
             }
           />
         )}
 
-        {activeTab === 'map' && <MapPage activeLocation={sos.liveLocation} />}
+        {activeTab === 'map' && (
+          <MapPage
+            activeLocation={sos.liveLocation || liveShare.liveLocation}
+            onOpenNearby={() => setActiveTab('nearby')}
+          />
+        )}
+
+        {activeTab === 'nearby' && (
+          <NearbyHelpPage activeLocation={sos.liveLocation || liveShare.liveLocation} />
+        )}
 
         {activeTab === 'route' && <SafeRoutePage activeLocation={sos.liveLocation} />}
 

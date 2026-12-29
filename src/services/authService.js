@@ -169,8 +169,9 @@ export async function signInAsAdmin({ email, password }) {
   }
 
   const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
-  const tokenResult = await cred.user.getIdTokenResult(true);
-  if (tokenResult?.claims?.admin !== true) {
+  const { checkIsAdminUser } = await import('./adminService');
+  const allowed = await checkIsAdminUser(cred.user);
+  if (!allowed) {
     await firebaseSignOut(auth);
     throw new Error('This account does not have admin access.');
   }

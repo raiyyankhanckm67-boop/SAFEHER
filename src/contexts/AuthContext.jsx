@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { subscribeAuthState, signOutUser } from '../services/authService';
+import { checkIsAdminUser } from '../services/adminService';
 import { ensureUserProfile, updateUserProfile } from '../services/db';
-import { isFirebaseConfigured } from '../services/firebase';
 
 const AuthContext = createContext(null);
 
@@ -15,31 +15,26 @@ export function AuthProvider({ children }) {
     let active = true;
     const unsubscribe = subscribeAuthState(async (user) => {
       if (!active) return;
-      setAuthUser(user);
 
       if (user) {
-        // Verify admin role from Firebase custom claim (live) or demo admin session (simulation)
-        let adminFlag = false;
-        if (!isFirebaseConfigured) {
-          adminFlag = Boolean(user.isDemoAdmin);
-        } else if (typeof user.getIdTokenResult === 'function') {
-          try {
-            const tokenRes = await user.getIdTokenResult();
-            adminFlag = tokenRes?.claims?.admin === true;
-          } catch {
-            adminFlag = false;
-          }
-        }
-        if (active) setIsAdmin(adminFlag);
+        const adminFlag = await checkIsAdminUser(user);
+        if (!active) return;
+        setIsAdmin(adminFlag);
+        setAuthUser(user);
 
-        try {
-          const loaded = await ensureUserProfile(user);
-          if (active) setProfile(loaded);
-        } catch (err) {
-          console.error('Failed to load user profile:', err);
-          if (active) setProfile(null);
+        if (!adminFlag) {
+          try {
+            const loaded = await ensureUserProfile(user);
+            if (active) setProfile(loaded);
+          } catch (err) {
+            console.error('Failed to load user profile:', err);
+            if (active) setProfile(null);
+          }
+        } else {
+          setProfile(null);
         }
       } else {
+        setAuthUser(null);
         setProfile(null);
         setIsAdmin(false);
       }

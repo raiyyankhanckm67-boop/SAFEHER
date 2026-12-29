@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, Crosshair, MapPin, Moon, Sun } from 'lucide-react';
+import { AlertTriangle, Crosshair, MapPin, Moon, Shield, Sun } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 import { listDangerZones, subscribeDangerZones } from '../services/db';
 import { getRiskLevel, getZoneRiskValue, DEMO_MAP_CENTER } from '../services/dangerZonesData';
@@ -8,7 +8,7 @@ import { isNightHourIst } from '../services/riskEngine';
 import DangerMap from '../components/DangerMap';
 import DemoBadge from '../components/DemoBadge';
 
-export default function MapPage({ activeLocation }) {
+export default function MapPage({ activeLocation, onOpenNearby }) {
   const { t } = useLanguage();
   const [zones, setZones] = useState([]);
   const [timeMode, setTimeMode] = useState(() => (isNightHourIst() ? 'night' : 'day'));
@@ -105,6 +105,19 @@ export default function MapPage({ activeLocation }) {
           <span>{locating ? t('map.locating') : t('map.locateMe')}</span>
         </button>
       </div>
+
+      {onOpenNearby && (
+        <button
+          id="map-nearby-help-btn"
+          type="button"
+          className="btn btn--primary btn--full"
+          style={{ minHeight: 46 }}
+          onClick={onOpenNearby}
+        >
+          <Shield size={17} />
+          <span>{t('nearby.title')} — {t('nearby.tileSub')}</span>
+        </button>
+      )}
 
       <DangerMap userLocation={mapLocation} zones={zones} timeMode={timeMode} />
 
