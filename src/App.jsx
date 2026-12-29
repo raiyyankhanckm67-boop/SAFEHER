@@ -271,6 +271,7 @@ function SafeHerWorkspace() {
           <MapPage
             activeLocation={sos.liveLocation || liveShare.liveLocation}
             onOpenNearby={() => setActiveTab('nearby')}
+            onNavigate={setActiveTab}
           />
         )}
 

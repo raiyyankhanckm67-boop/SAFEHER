@@ -2,12 +2,15 @@ import { useEffect, useState } from 'react';
 import {
   Bell,
   Download,
+  Flag,
   Globe,
+  Lock,
   LogOut,
   MessageCircle,
   MessageSquare,
   Mic,
   Moon,
+  Route,
   Settings,
   Smartphone,
   Sun,
@@ -131,6 +134,44 @@ export default function SettingsPage({ install, onNavigate, onSignOut }) {
         </div>
         <span className="tag">{t('nav.profile')}</span>
       </button>
+
+      {/* Safety Tools — keeps Safe Route, Evidence Vault & Report accessible without crowding SOS page */}
+      <section className="card" style={{ gap: 10 }}>
+        <h2>{t('home.toolsHeading')}</h2>
+        <p className="micro">{t('home.toolsDesc')}</p>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <button
+            id="settings-open-route-btn"
+            type="button"
+            className="btn btn--secondary btn--full"
+            style={{ justifyContent: 'flex-start', minHeight: 46 }}
+            onClick={() => onNavigate('route')}
+          >
+            <Route size={17} />
+            <span>{t('home.actionSafeRoute')}</span>
+          </button>
+          <button
+            id="settings-open-evidence-btn"
+            type="button"
+            className="btn btn--secondary btn--full"
+            style={{ justifyContent: 'flex-start', minHeight: 46 }}
+            onClick={() => onNavigate('evidence')}
+          >
+            <Lock size={17} />
+            <span>{t('evidence.tileTitle')}</span>
+          </button>
+          <button
+            id="settings-open-report-btn"
+            type="button"
+            className="btn btn--secondary btn--full"
+            style={{ justifyContent: 'flex-start', minHeight: 46 }}
+            onClick={() => onNavigate('report')}
+          >
+            <Flag size={17} />
+            <span>{t('home.actionReport')}</span>
+          </button>
+        </div>
+      </section>
 
       {/* Appearance: Light / Dark Mode */}
       <section className="card">

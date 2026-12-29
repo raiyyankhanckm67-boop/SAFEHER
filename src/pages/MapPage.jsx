@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, Crosshair, MapPin, Moon, Shield, Sun } from 'lucide-react';
+import { AlertTriangle, Crosshair, Flag, MapPin, Moon, Route, Shield, Sun } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 import { listDangerZones, subscribeDangerZones } from '../services/db';
 import { getRiskLevel, getZoneRiskValue, DEMO_MAP_CENTER } from '../services/dangerZonesData';
@@ -8,7 +8,7 @@ import { isNightHourIst } from '../services/riskEngine';
 import DangerMap from '../components/DangerMap';
 import DemoBadge from '../components/DemoBadge';
 
-export default function MapPage({ activeLocation, onOpenNearby }) {
+export default function MapPage({ activeLocation, onOpenNearby, onNavigate }) {
   const { t } = useLanguage();
   const [zones, setZones] = useState([]);
   const [timeMode, setTimeMode] = useState(() => (isNightHourIst() ? 'night' : 'day'));
@@ -117,6 +117,31 @@ export default function MapPage({ activeLocation, onOpenNearby }) {
           <Shield size={17} />
           <span>{t('nearby.title')} — {t('nearby.tileSub')}</span>
         </button>
+      )}
+
+      {onNavigate && (
+        <div className="form-grid form-grid--2">
+          <button
+            id="map-safe-route-btn"
+            type="button"
+            className="btn btn--secondary"
+            style={{ minHeight: 42, fontSize: '0.84rem', padding: '0 10px', minWidth: 0 }}
+            onClick={() => onNavigate('route')}
+          >
+            <Route size={15} />
+            {t('home.actionSafeRoute')}
+          </button>
+          <button
+            id="map-report-btn"
+            type="button"
+            className="btn btn--secondary"
+            style={{ minHeight: 42, fontSize: '0.84rem', padding: '0 10px', minWidth: 0 }}
+            onClick={() => onNavigate('report')}
+          >
+            <Flag size={15} />
+            {t('home.actionReport')}
+          </button>
+        </div>
       )}
 
       <DangerMap userLocation={mapLocation} zones={zones} timeMode={timeMode} />

@@ -1,34 +1,61 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Check,
   CheckCircle2,
   ChevronRight,
   Clock,
   Copy,
-  Flag,
-  Lock,
+  MapPin,
   MessageSquare,
   Mic,
   MicOff,
+  Moon,
   Navigation,
-  PhoneCall,
   RefreshCw,
-  Route,
   Share2,
   Shield,
   ShieldCheck,
   Square,
+  Sun,
   Trash2,
-  Users,
   WifiOff,
 } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
+import { listDangerZones, subscribeDangerZones } from '../services/db';
+import {
+  DEMO_MAP_CENTER,
+  getRiskLevel,
+  getZoneRiskValue,
+} from '../services/dangerZonesData';
 import { formatRemainingTime } from '../services/liveShareService';
+import {
+  distanceMeters,
+  formatCoords,
+  getCurrentLocation,
+} from '../services/locationService';
+import { formatDistanceLabel } from '../services/nearbyHelpService';
 import { buildSmsFallbackHref } from '../services/offlineQueueService';
+import { isNightHourIst } from '../services/riskEngine';
 import { VOICE_LANGUAGES } from '../services/voiceService';
 import ActiveSosPanel from '../components/ActiveSosPanel';
-import EmergencyHelplines from '../components/EmergencyHelplines';
-import MiniMapPreview from '../components/MiniMapPreview';
+
+function findNearestZone(location, zones, timeMode) {
+  if (!location || !Array.isArray(zones) || zones.length === 0) return null;
+  let best = null;
+  let bestDist = Infinity;
+  for (const zone of zones) {
+    const d = distanceMeters(location, zone);
+    if (d < bestDist) {
+      bestDist = d;
+      best = {
+        ...zone,
+        distanceMeters: d,
+        riskScore: getZoneRiskValue(zone, timeMode),
+      };
+    }
+  }
+  return best;
+}
 
 export default function HomePage({
   profile,
@@ -44,10 +71,62 @@ export default function HomePage({
 }) {
   const { t } = useLanguage();
   const [linkCopied, setLinkCopied] = useState(false);
-  const topContacts = contacts.slice(0, 3);
+  const [statusLocation, setStatusLocation] = useState(
+    sos.liveLocation || liveShare?.liveLocation || DEMO_MAP_CENTER
+  );
+  const [zones, setZones] = useState([]);
+  const [isNight, setIsNight] = useState(() => isNightHourIst());
+
   const firstContact = contacts[0] || null;
   const voiceLangObj = VOICE_LANGUAGES.find((l) => l.code === voiceSettings.voiceLanguage);
   const firstName = (profile?.displayName || '').trim().split(' ')[0];
+
+  // Keep current location status fresh
+  useEffect(() => {
+    const activeLoc = sos.liveLocation || liveShare?.liveLocation;
+    if (activeLoc) {
+      setStatusLocation(activeLoc);
+      return undefined;
+    }
+    let mounted = true;
+    getCurrentLocation(3000).then((loc) => {
+      if (mounted && loc) setStatusLocation(loc);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [sos.liveLocation, liveShare?.liveLocation]);
+
+  // Keep nearby risk score in sync with Day/Night risk engine & Heatmap updates
+  useEffect(() => {
+    let active = true;
+    const load = () => {
+      const nightNow = isNightHourIst();
+      setIsNight(nightNow);
+      listDangerZones({ forceTimeMode: nightNow ? 'night' : 'day' })
+        .then((data) => {
+          if (active) setZones(Array.isArray(data) ? data : []);
+        })
+        .catch(() => {});
+    };
+    load();
+    const unsub = subscribeDangerZones(load);
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
+
+  const timeMode = isNight ? 'night' : 'day';
+  const nearestZone = findNearestZone(statusLocation, zones, timeMode);
+  const riskScore = nearestZone ? nearestZone.riskScore : null;
+  const riskLevel = riskScore !== null ? getRiskLevel(riskScore) : 'low';
+  const riskLabel =
+    riskLevel === 'high'
+      ? t('map.riskHigh')
+      : riskLevel === 'medium'
+        ? t('map.riskMedium')
+        : t('map.riskLow');
 
   const handleCopyShareLink = async () => {
     if (!liveShare?.shareUrl) return;
@@ -76,11 +155,11 @@ export default function HomePage({
 
   return (
     <div className="page-section">
-      {/* Rich Plum Greeting Hero */}
-      <section className="card card--hero" style={{ gap: 8, padding: '18px 18px' }}>
+      {/* Compact Plum Greeting Hero */}
+      <section className="card card--hero" style={{ gap: 6, padding: '16px 18px' }}>
         <div className="row row--between">
           <div>
-            <div style={{ fontSize: '0.76rem', opacity: 0.85, fontWeight: 600 }}>
+            <div style={{ fontSize: '0.75rem', opacity: 0.85, fontWeight: 600 }}>
               {t('app.name')} · {t('app.tagline')}
             </div>
             <h1 style={{ color: '#fff', marginTop: 2 }}>
@@ -89,13 +168,16 @@ export default function HomePage({
           </div>
           <span
             className="status-chip"
-            style={{ background: 'rgba(45, 212, 191, 0.22)', color: '#99f6e4', borderColor: 'rgba(45, 212, 191, 0.42)' }}
+            style={{
+              background: 'rgba(45, 212, 191, 0.22)',
+              color: '#99f6e4',
+              borderColor: 'rgba(45, 212, 191, 0.42)',
+            }}
           >
             <ShieldCheck size={14} />
             {contacts.length > 0 ? `${contacts.length} ${t('nav.contacts')}` : t('home.readyStatus')}
           </span>
         </div>
-        <p className="muted" style={{ fontSize: '0.84rem' }}>{t('home.readyDesc')}</p>
       </section>
 
       {sos.safeBanner && (
@@ -112,7 +194,7 @@ export default function HomePage({
         </div>
       )}
 
-      {/* Offline SOS Queue Card (IndexedDB) + SMS fallback */}
+      {/* Offline saved SOS alerts — shown ONLY when there are pending alerts */}
       {sos.offlineQueue.length > 0 && (
         <section className="card card--sos" aria-live="polite">
           <div className="row row--between">
@@ -146,7 +228,11 @@ export default function HomePage({
                 <div className="row row--between">
                   <div>
                     <div style={{ fontWeight: 700, fontSize: '0.86rem' }}>
-                      {t('offline.queuedItem')} · {new Date(item.queuedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      {t('offline.queuedItem')} ·{' '}
+                      {new Date(item.queuedAt).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
                     </div>
                     <div className="micro" style={{ fontFamily: 'ui-monospace, monospace' }}>
                       {loc ? `${loc.lat.toFixed(5)}, ${loc.lng.toFixed(5)}` : '—'}
@@ -156,13 +242,17 @@ export default function HomePage({
                     type="button"
                     className="icon-btn icon-btn--danger"
                     style={{ width: 34, height: 34 }}
-                    aria-label="Remove queued SOS"
+                    aria-label="Remove saved alert"
                     onClick={() => sos.removeQueuedItem(item.localId)}
                   >
                     <Trash2 size={14} />
                   </button>
                 </div>
-                <a href={smsHref} className="btn btn--secondary btn--full" style={{ minHeight: 38, fontSize: '0.8rem' }}>
+                <a
+                  href={smsHref}
+                  className="btn btn--secondary btn--full"
+                  style={{ minHeight: 38, fontSize: '0.8rem' }}
+                >
                   <MessageSquare size={14} />
                   {t('offline.smsFallbackBtn')}
                 </a>
@@ -172,6 +262,7 @@ export default function HomePage({
         </section>
       )}
 
+      {/* 1. BIG SOS BUTTON (or Active SOS controls) */}
       {sos.phase === 'active' ? (
         <ActiveSosPanel
           activeEvent={sos.activeEvent}
@@ -184,7 +275,7 @@ export default function HomePage({
           onOpenMap={() => onNavigate('map')}
         />
       ) : (
-        <section className="card card--plum-soft" style={{ alignItems: 'center', padding: '18px 14px 16px' }}>
+        <section className="card card--plum-soft" style={{ alignItems: 'center', padding: '20px 14px 16px' }}>
           <div className="sos-stage">
             <div className="sos-ring">
               <button
@@ -204,7 +295,7 @@ export default function HomePage({
           {/* Voice SOS status strip */}
           <div
             className="card"
-            style={{ width: '100%', padding: '11px 13px', borderRadius: 14, gap: 6 }}
+            style={{ width: '100%', padding: '10px 12px', borderRadius: 14, gap: 6 }}
           >
             <div className="row row--between">
               <div className="row" style={{ gap: 8, minWidth: 0 }}>
@@ -220,7 +311,10 @@ export default function HomePage({
                       : t('home.voiceOff')}
                   </div>
                   {voice.lastHeard && (
-                    <div className="micro" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    <div
+                      className="micro"
+                      style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                    >
                       “{voice.lastHeard}”
                     </div>
                   )}
@@ -247,21 +341,59 @@ export default function HomePage({
               <p className="micro" style={{ color: 'var(--sos-strong)' }}>{voice.error}</p>
             )}
           </div>
-
-          <button
-            id="test-offline-queue-btn"
-            type="button"
-            className="btn btn--ghost"
-            style={{ minHeight: 36, fontSize: '0.78rem' }}
-            onClick={sos.queueOfflineDemoSos}
-          >
-            <WifiOff size={14} />
-            {t('offline.testQueueBtn')}
-          </button>
         </section>
       )}
 
-      {/* Live Location Share Card (30-minute expiring share link) */}
+      {/* 2. CURRENT LOCATION & RISK STATUS */}
+      <button
+        id="home-location-risk-card"
+        type="button"
+        className="card"
+        style={{
+          width: '100%',
+          textAlign: 'left',
+          gap: 8,
+          padding: '14px 16px',
+          cursor: 'pointer',
+        }}
+        onClick={() => onNavigate('map')}
+      >
+        <div className="row row--between" style={{ width: '100%' }}>
+          <div className="row" style={{ gap: 8 }}>
+            <MapPin size={18} color="var(--plum-700)" />
+            <h3 style={{ fontSize: '0.96rem' }}>{t('home.locationRiskTitle')}</h3>
+          </div>
+          {riskScore !== null && (
+            <span className={`risk-pill risk-pill--${riskLevel}`}>
+              {isNight ? (
+                <Moon size={11} style={{ verticalAlign: 'middle', marginRight: 3 }} />
+              ) : (
+                <Sun size={11} style={{ verticalAlign: 'middle', marginRight: 3 }} />
+              )}
+              {riskLabel} · {Math.round(riskScore * 100)}
+            </span>
+          )}
+        </div>
+
+        <div className="row row--between" style={{ width: '100%', alignItems: 'center' }}>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div className="micro" style={{ fontFamily: 'ui-monospace, monospace' }}>
+              {formatCoords(statusLocation)} ·{' '}
+              {statusLocation?.isDemoFallback ? t('share.gpsDemo') : t('share.gpsLive')}
+            </div>
+            {nearestZone && (
+              <div className="micro" style={{ marginTop: 2 }}>
+                {t('home.nearestZone')}: <strong>{nearestZone.name}</strong> (
+                {formatDistanceLabel(nearestZone.distanceMeters)}) ·{' '}
+                {isNight ? t('map.nightMode') : t('map.dayMode')}
+              </div>
+            )}
+          </div>
+          <ChevronRight size={18} color="var(--ink-muted)" style={{ flexShrink: 0 }} />
+        </div>
+      </button>
+
+      {/* 3. LIVE LOCATION SHARE BUTTON (30-minute expiring share link) */}
       {liveShare && (
         <section
           className={`card live-share-card ${liveShare.activeShare ? 'live-share-card--active' : ''}`}
@@ -337,15 +469,6 @@ export default function HomePage({
             </>
           ) : (
             <>
-              <div className="row" style={{ gap: 10 }}>
-                <span className="quick-tile__icon quick-tile__icon--coral" style={{ width: 42, height: 42 }}>
-                  <Navigation size={20} />
-                </span>
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <h3>{t('share.idleTitle')}</h3>
-                  <p className="micro">{t('share.idleDesc')}</p>
-                </div>
-              </div>
               {liveShare.error && (
                 <div className="error-inline" role="alert">{liveShare.error}</div>
               )}
@@ -353,176 +476,52 @@ export default function HomePage({
                 id="share-live-location-btn"
                 type="button"
                 className="btn btn--primary btn--full"
-                style={{ minHeight: 48 }}
+                style={{ minHeight: 54, fontSize: '0.98rem' }}
                 disabled={liveShare.busy}
                 onClick={liveShare.startShare}
               >
-                <Navigation size={17} />
+                <Navigation size={18} />
                 {liveShare.busy ? '…' : t('share.buttonLabel')}
               </button>
+              <p className="micro" style={{ textAlign: 'center' }}>{t('share.idleDesc')}</p>
             </>
           )}
         </section>
       )}
 
-      {/* Quick Action Cards */}
-      <section className="page-section" style={{ gap: 10 }}>
-        <h2>{t('home.quickActions')}</h2>
-        <div className="quick-grid quick-grid--five">
-          <button
-            type="button"
-            className="quick-tile"
-            id="quick-nearby-help"
-            onClick={() => onNavigate('nearby')}
+      {/* 4. NEARBY HELP BUTTON (Police Stations & Hospitals) */}
+      <button
+        id="home-nearby-help-btn"
+        type="button"
+        className="card"
+        style={{
+          width: '100%',
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 12,
+          padding: '15px 16px',
+          background: 'var(--grad-plum-soft)',
+          borderColor: 'var(--border-strong)',
+        }}
+        onClick={() => onNavigate('nearby')}
+      >
+        <div className="row" style={{ gap: 12, minWidth: 0 }}>
+          <span
+            className="quick-tile__icon quick-tile__icon--coral"
+            style={{ width: 44, height: 44, borderRadius: 14, flexShrink: 0 }}
           >
-            <span className="quick-tile__icon quick-tile__icon--plum">
-              <Shield size={20} />
-            </span>
-            <div>
-              <div className="quick-tile__title">{t('nearby.title')}</div>
-              <div className="quick-tile__sub">{t('nearby.tileSub')}</div>
+            <Shield size={21} />
+          </span>
+          <div style={{ textAlign: 'left', minWidth: 0 }}>
+            <div style={{ fontWeight: 800, fontSize: '0.98rem', color: 'var(--ink)' }}>
+              {t('nearby.title')}
             </div>
-          </button>
-
-          <button
-            type="button"
-            className="quick-tile"
-            id="quick-safe-route"
-            onClick={() => onNavigate('route')}
-          >
-            <span className="quick-tile__icon quick-tile__icon--teal">
-              <Route size={20} />
-            </span>
-            <div>
-              <div className="quick-tile__title">{t('home.actionSafeRoute')}</div>
-              <div className="quick-tile__sub">{t('route.tileSub')}</div>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            className="quick-tile"
-            id="quick-evidence"
-            onClick={() => onNavigate('evidence')}
-          >
-            <span className="quick-tile__icon quick-tile__icon--coral">
-              <Lock size={20} />
-            </span>
-            <div>
-              <div className="quick-tile__title">{t('evidence.tileTitle')}</div>
-              <div className="quick-tile__sub">{t('evidence.tileSub')}</div>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            className="quick-tile"
-            id="quick-report"
-            onClick={() => onNavigate('report')}
-          >
-            <span className="quick-tile__icon quick-tile__icon--amber">
-              <Flag size={20} />
-            </span>
-            <div>
-              <div className="quick-tile__title">{t('home.actionReport')}</div>
-              <div className="quick-tile__sub">{t('report.tileSub')}</div>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            className="quick-tile"
-            id="quick-contacts"
-            onClick={() => onNavigate('contacts')}
-          >
-            <span className="quick-tile__icon quick-tile__icon--plum">
-              <Users size={20} />
-            </span>
-            <div>
-              <div className="quick-tile__title">{t('nav.contacts')}</div>
-              <div className="quick-tile__sub">{contacts.length} {t('home.savedCount')}</div>
-            </div>
-          </button>
-        </div>
-      </section>
-
-      {/* Mini Map Preview */}
-      <section className="card" style={{ gap: 10 }}>
-        <div className="section-header">
-          <h2>{t('home.miniMapTitle')}</h2>
-          <button
-            type="button"
-            className="btn btn--ghost"
-            style={{ minHeight: 34, padding: '0 8px', fontSize: '0.8rem' }}
-            onClick={() => onNavigate('map')}
-          >
-            {t('home.viewFullMap')}
-            <ChevronRight size={15} />
-          </button>
-        </div>
-        <MiniMapPreview location={sos.liveLocation} onOpenFullMap={() => onNavigate('map')} />
-        <div className="row row--between">
-          <span className="micro">{t('home.miniMapNote')}</span>
-          <span className="tag tag--demo">{t('app.demoBadge')}</span>
-        </div>
-      </section>
-
-      <EmergencyHelplines />
-
-      {/* Priority Contacts for instant calling */}
-      <section className="page-section" style={{ gap: 10 }}>
-        <div className="section-header">
-          <h2>{t('home.priorityContacts')}</h2>
-          <button
-            type="button"
-            className="btn btn--ghost"
-            style={{ minHeight: 36, padding: '0 10px', fontSize: '0.84rem' }}
-            onClick={() => onNavigate('contacts')}
-          >
-            {t('home.manageContacts')}
-          </button>
-        </div>
-
-        {topContacts.length === 0 ? (
-          <div className="card empty-state" style={{ padding: '20px 16px' }}>
-            <div className="empty-illustration" style={{ width: 52, height: 52 }}>
-              <Users size={24} />
-            </div>
-            <p className="muted" style={{ maxWidth: 280 }}>{t('home.noContacts')}</p>
-            <button
-              type="button"
-              className="btn btn--primary"
-              onClick={() => onNavigate('contacts')}
-            >
-              {t('home.addContactCta')}
-            </button>
+            <div className="micro">{t('nearby.subtitle')}</div>
           </div>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {topContacts.map((contact, idx) => (
-              <div key={contact.id} className="contact-item">
-                <span className={`priority-badge priority-badge--${idx + 1}`}>
-                  #{idx + 1}
-                </span>
-                <div className="contact-meta">
-                  <div className="contact-name">{contact.name}</div>
-                  <div className="contact-sub">
-                    {contact.relationship ? `${contact.relationship} · ` : ''}{contact.phone}
-                  </div>
-                </div>
-                <a
-                  href={`tel:${contact.phone.replace(/\s+/g, '')}`}
-                  className="btn btn--secondary"
-                  style={{ minHeight: 40, padding: '0 12px', fontSize: '0.82rem' }}
-                >
-                  <PhoneCall size={14} />
-                  {t('contacts.call')}
-                </a>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
+        </div>
+        <ChevronRight size={20} color="var(--plum-700)" style={{ flexShrink: 0 }} />
+      </button>
     </div>
   );
 }
