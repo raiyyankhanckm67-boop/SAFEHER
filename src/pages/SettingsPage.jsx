@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   Bell,
   Download,
   Flag,
@@ -23,9 +24,15 @@ import { useAuth } from '../contexts/AuthContext';
 import { getAlertChannelStatus, requestFcmToken } from '../services/alertService';
 import {
   DEFAULT_VOICE_KEYWORDS,
+  detectVoiceGender,
   getSampleTextForVoiceLang,
-  pickVoice,
+  getSavedVoiceOverride,
+  isNaturalVoice,
+  isSpeechSynthesisSupported,
+  resolveVoiceSelection,
+  setSavedVoiceOverride,
   speakText,
+  subscribeVoicesChanged,
   VOICE_LANGUAGES,
 } from '../services/voiceService';
 
@@ -42,7 +49,13 @@ export default function SettingsPage({ install, onNavigate, onSignOut }) {
     setShareMedicalInSos,
     updateVoiceSettings,
   } = useSettings();
-  const [matchedVoiceName, setMatchedVoiceName] = useState('');
+  const [availableVoices, setAvailableVoices] = useState([]);
+  const [voicesLoaded, setVoicesLoaded] = useState(false);
+  const [overrideUri, setOverrideUri] = useState(() =>
+    getSavedVoiceOverride(voiceSettings.voiceLanguage, voiceSettings.voiceGender)
+  );
+  const [voicePlaying, setVoicePlaying] = useState(false);
+  const [voiceTestNotice, setVoiceTestNotice] = useState('');
   const [showSaved, setShowSaved] = useState(false);
   const [fcmMessage, setFcmMessage] = useState('');
   const [fcmBusy, setFcmBusy] = useState(false);
@@ -50,19 +63,32 @@ export default function SettingsPage({ install, onNavigate, onSignOut }) {
   const channels = getAlertChannelStatus();
 
   useEffect(() => {
-    const updateMatch = () => {
-      const picked = pickVoice(voiceSettings.voiceLanguage, voiceSettings.voiceGender);
-      setMatchedVoiceName(picked ? `${picked.name} (${picked.lang})` : '');
-    };
-    updateMatch();
-    if (typeof window !== 'undefined' && window.speechSynthesis) {
-      window.speechSynthesis.onvoiceschanged = updateMatch;
-      return () => {
-        window.speechSynthesis.onvoiceschanged = null;
-      };
+    if (!isSpeechSynthesisSupported()) {
+      setVoicesLoaded(true);
+      return undefined;
     }
-    return undefined;
+    const unsub = subscribeVoicesChanged((voices) => {
+      setAvailableVoices(voices);
+      setVoicesLoaded(true);
+    });
+    return unsub;
+  }, []);
+
+  useEffect(() => {
+    setOverrideUri(getSavedVoiceOverride(voiceSettings.voiceLanguage, voiceSettings.voiceGender));
+    setVoiceTestNotice('');
   }, [voiceSettings.voiceLanguage, voiceSettings.voiceGender]);
+
+  const voiceSelection = resolveVoiceSelection(
+    voiceSettings.voiceLanguage,
+    voiceSettings.voiceGender,
+    availableVoices,
+    overrideUri
+  );
+  const matchedVoice = voiceSelection.voice;
+  const matchedVoiceName = matchedVoice
+    ? `${matchedVoice.name} (${matchedVoice.lang})`
+    : '';
 
   const flashSaved = () => {
     setShowSaved(true);
@@ -319,22 +345,106 @@ export default function SettingsPage({ install, onNavigate, onSignOut }) {
           </div>
         </div>
 
+        {voicesLoaded && voiceSelection.langVoices.length > 0 && (
+          <div className="field">
+            <label htmlFor="voice-device-select">{t('settings.voiceListLabel')}</label>
+            <select
+              id="voice-device-select"
+              className="select"
+              value={matchedVoice?.voiceURI || ''}
+              onChange={(e) => {
+                const uri = e.target.value;
+                setOverrideUri(uri);
+                setSavedVoiceOverride(voiceSettings.voiceLanguage, voiceSettings.voiceGender, uri);
+                setVoiceTestNotice('');
+                flashSaved();
+              }}
+            >
+              {voiceSelection.langVoices.map((v) => {
+                const g = detectVoiceGender(v);
+                const gTag =
+                  g === 'female'
+                    ? ` · ${t('settings.genderFemale')}`
+                    : g === 'male'
+                      ? ` · ${t('settings.genderMale')}`
+                      : '';
+                const qTag = isNaturalVoice(v) ? ` · ${t('settings.voiceNaturalTag')}` : '';
+                return (
+                  <option key={v.voiceURI} value={v.voiceURI}>
+                    {v.name} ({v.lang}){gTag}{qTag}
+                  </option>
+                );
+              })}
+            </select>
+          </div>
+        )}
+
+        {voicesLoaded &&
+          voiceSelection.reason === 'gender_unavailable' &&
+          (voiceSettings.voiceGender === 'female' || voiceSettings.voiceGender === 'male') && (
+            <div id="voice-gender-warning" className="banner banner--amber" role="note">
+              <AlertTriangle size={17} />
+              <span>
+                {voiceSettings.voiceGender === 'female'
+                  ? t('settings.voiceGenderUnavailableFemale')
+                  : t('settings.voiceGenderUnavailableMale')}
+              </span>
+            </div>
+          )}
+
         <div className="card card--subtle" style={{ padding: '10px 12px', gap: 4 }}>
           <div className="micro">
             <strong>{t('settings.voiceMatchedLabel')}:</strong>{' '}
-            {matchedVoiceName || t('settings.voiceNoneFound')}
+            {!voicesLoaded
+              ? t('settings.voiceLoading')
+              : !isSpeechSynthesisSupported()
+                ? t('settings.voiceUnsupported')
+                : matchedVoiceName || t('settings.voiceNoneFound')}
+            {matchedVoice && isNaturalVoice(matchedVoice) && (
+              <span className="tag tag--safe" style={{ marginLeft: 6, fontSize: '0.68rem', padding: '1px 6px' }}>
+                {t('settings.voiceNaturalTag')}
+              </span>
+            )}
           </div>
           <div className="micro">{t('settings.voiceFallbackNote')}</div>
         </div>
 
+        {voiceTestNotice && (
+          <div className="toast-inline" role="status">{voiceTestNotice}</div>
+        )}
+
         <button
           id="test-voice-btn"
           type="button"
-          className="btn btn--secondary btn--full"
-          onClick={() => speakText(getSampleTextForVoiceLang(voiceSettings.voiceLanguage), voiceSettings)}
+          className="btn btn--primary btn--full"
+          disabled={voicePlaying || !isSpeechSynthesisSupported()}
+          onClick={async () => {
+            setVoicePlaying(true);
+            setVoiceTestNotice('');
+            const res = await speakText(getSampleTextForVoiceLang(voiceSettings.voiceLanguage), {
+              ...voiceSettings,
+              preferredVoiceURI: overrideUri,
+            });
+            setAvailableVoices((prev) => (prev.length ? prev : res.langVoices || prev));
+            setVoicesLoaded(true);
+            if (!res.spoken) {
+              setVoiceTestNotice(
+                !isSpeechSynthesisSupported()
+                  ? t('settings.voiceUnsupported')
+                  : t('settings.voiceNoneFound')
+              );
+            } else if (res.fallbackUsed && voiceSettings.voiceGender === 'female') {
+              setVoiceTestNotice(t('settings.voiceGenderUnavailableFemale'));
+            } else if (res.fallbackUsed && voiceSettings.voiceGender === 'male') {
+              setVoiceTestNotice(t('settings.voiceGenderUnavailableMale'));
+            } else if (res.voice) {
+              setVoiceTestNotice(`${t('settings.voicePlaying')} ${res.voice.name}`);
+            }
+            setTimeout(() => setVoicePlaying(false), 1200);
+          }}
         >
           <Volume2 size={17} />
-          {t('settings.testVoice')}
+          {voicePlaying ? t('settings.voicePlaying') : t('settings.testVoice')}
         </button>
 
         <div className="divider" />
